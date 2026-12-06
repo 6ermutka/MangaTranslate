@@ -1,0 +1,10 @@
+fastapi==0.165.1
+httpx==0.29.0
+huggingface_hub==2.6.0
+numpy==2.4.6
+pillow==13.0.0
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+pydantic-settings==2.16.4
+python-multipart==0.0.34
+uvicorn[standard]==0.55.0

@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MangaTranslate · перевод манги</title>
+  <meta name="description" content="Инструмент обработки и перевода страниц манги в реальном времени.">
+  <link href="https://fonts.googleapis.com/css2?family=Geologica:wght,CRSV,SHRP@200..500,0,0..100&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="container nav__inner">
+      <a class="nav__mark" href="/" data-view="lab">MangaTranslate</a>
+      <nav class="nav__tabs" role="tablist">
+        <button class="nav__tab is-active" data-view="lab" role="tab" aria-selected="true">Лаборатория</button>
+        <button class="nav__tab" data-view="library" role="tab" aria-selected="false">Тайтлы</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- ── Laboratory ─────────────────────────────────────────────────── -->
+    <section class="view" id="view-lab">
+      <section class="hero">
+        <div class="container hero__row">
+          <div>
+            <h1>Пайплайн перевода манги</h1>
+            <p class="lead">Загрузите страницы и наблюдайте процесс обработки в реальном времени.</p>
+          </div>
+          <div class="hero__actions">
+            <button type="button" class="btn btn--accent" id="pickFiles">Загрузить страницы</button>
+            <span class="hero__hint" id="uploadHint">PNG, JPG, WEBP · можно перетащить в окно</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="pipeline">
+        <div class="container">
+          <div class="pipeline__track" id="pipelineTrack">
+            <div class="pipeline__stage" data-stage="0" data-status="pending">
+              <div class="pipeline__stage-label">
+                <span class="pipeline__stage-num">01</span>
+                <span class="pipeline__stage-name">Загрузка</span>
+                <span class="pipeline__stage-meta" data-meta="0"></span>
+              </div>
+              <div class="pipeline__frame" data-slot="stage-0" data-alt="Исходная страница манги">
+                <div class="pipeline__upload" id="uploadZone">
+                  <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/bmp" multiple hidden>
+                  <div class="pipeline__upload-icon">↑</div>
+                  <div class="pipeline__upload-text">Загрузить страницы</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="pipeline__stage" data-stage="1" data-status="pending">
+              <div class="pipeline__stage-label">
+                <span class="pipeline__stage-num">02</span>
+                <span class="pipeline__stage-name">Детекция баблов</span>
+                <span class="pipeline__stage-meta" data-meta="1"></span>
+              </div>
+              <div class="pipeline__frame"></div>
+            </div>
+
+            <div class="pipeline__stage" data-stage="2" data-status="pending">
+              <div class="pipeline__stage-label">
+                <span class="pipeline__stage-num">03</span>
+                <span class="pipeline__stage-name">Распознавание текста</span>
+                <span class="pipeline__stage-meta" data-meta="2"></span>
+              </div>
+              <div class="pipeline__frame"></div>
+            </div>
+
+            <div class="pipeline__stage" data-stage="3" data-status="pending">
+              <div class="pipeline__stage-label">
+                <span class="pipeline__stage-num">04</span>
+                <span class="pipeline__stage-name">Очистка</span>
+                <span class="pipeline__stage-meta" data-meta="3"></span>
+              </div>
+              <div class="pipeline__frame"></div>
+            </div>
+
+            <div class="pipeline__stage" data-stage="4" data-status="pending">
+              <div class="pipeline__stage-label">
+                <span class="pipeline__stage-num">05</span>
+                <span class="pipeline__stage-name">Перевод</span>
+                <span class="pipeline__stage-meta" data-meta="4"></span>
+              </div>
+              <div class="pipeline__frame"></div>
+            </div>
+          </div>
+
+          <p class="pipeline__notice" id="notice" role="status" hidden></p>
+
+          <div class="logs" id="logs" hidden>
+            <div class="logs__head">
+              <span class="logs__title">Лог обработки</span>
+              <button type="button" class="logs__clear" id="logsClear">Очистить</button>
+            </div>
+            <div class="logs__body" id="logsBody" role="log" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="stats">
+        <div class="container">
+          <div class="stats__grid">
+            <div class="stat">
+              <div class="stat__value num" id="statPages">0</div>
+              <div class="stat__label">страниц обработано</div>
+            </div>
+            <div class="stat">
+              <div class="stat__value num" id="statBubbles">0</div>
+              <div class="stat__label">баблов обнаружено</div>
+            </div>
+            <div class="stat">
+              <div class="stat__value num" id="statChars">0</div>
+              <div class="stat__label">символов распознано</div>
+            </div>
+            <div class="stat">
+              <div class="stat__value num" id="statTime">0.0</div>
+              <div class="stat__label">секунд обработки</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- ── Library ────────────────────────────────────────────────────── -->
+    <section class="view" id="view-library" hidden>
+      <section class="hero hero--compact">
+        <div class="container hero__row">
+          <div>
+            <h1>Тайтлы</h1>
+            <p class="lead">Библиотека обработанных глав. Откройте обложку, чтобы выбрать главу.</p>
+          </div>
+          <div class="hero__actions">
+            <div class="hero__buttons">
+              <button type="button" class="btn btn--accent" id="importBtn">Импорт из MangaDex</button>
+              <button type="button" class="btn" id="addTitleBtn">Добавить тайтл</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="library">
+        <div class="container">
+          <div class="library__grid" id="titleGrid"></div>
+          <p class="library__empty" id="titleEmpty" hidden>
+            Пока пусто. Добавьте тайтл — обложку и название, — затем привяжите к нему главы.
+          </p>
+        </div>
+      </section>
+    </section>
+
+    <!-- ── Title detail ───────────────────────────────────────────────── -->
+    <section class="view" id="view-title" hidden>
+      <section class="container title-detail">
+        <button type="button" class="btn btn--ghost title-detail__back" id="backToLibrary">← Все тайтлы</button>
+        <div class="title-detail__head">
+          <div class="title-detail__cover" id="titleCover"></div>
+          <div class="title-detail__info">
+            <h1 id="titleName"></h1>
+            <p class="title-detail__author" id="titleAuthor"></p>
+            <p class="lead" id="titleDescription"></p>
+            <div class="title-detail__actions">
+              <button type="button" class="btn btn--accent" id="addChapterBtn">Добавить главу</button>
+              <button type="button" class="btn btn--danger" id="deleteTitleBtn">Удалить тайтл</button>
+            </div>
+          </div>
+        </div>
+        <ol class="chapters" id="chapterList"></ol>
+        <p class="library__empty" id="chapterEmpty" hidden>Глав пока нет.</p>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer__mark">MangaTranslate</div>
+    </div>
+  </footer>
+
+  <!-- Dialogs -->
+  <dialog class="dialog" id="titleDialog">
+    <form class="dialog__form" id="titleForm">
+      <h2 class="dialog__title">Новый тайтл</h2>
+      <label class="field">
+        <span>Название</span>
+        <input type="text" name="name" required maxlength="200" placeholder="Например, «Лабиринт Макумбы»">
+      </label>
+      <label class="field">
+        <span>Автор</span>
+        <input type="text" name="author" maxlength="200" placeholder="Необязательно">
+      </label>
+      <label class="field">
+        <span>Описание</span>
+        <textarea name="description" rows="3" maxlength="2000" placeholder="Необязательно"></textarea>
+      </label>
+      <label class="field">
+        <span>Обложка</span>
+        <input type="file" name="cover" accept="image/png,image/jpeg,image/webp">
+      </label>
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--ghost" data-close>Отмена</button>
+        <button type="submit" class="btn btn--accent">Создать</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="importDialog">
+    <form class="dialog__form" id="importForm">
+      <h2 class="dialog__title">Импорт из MangaDex</h2>
+      <label class="field">
+        <span>Ссылка на тайтл</span>
+        <input type="url" name="url" required placeholder="https://mangadex.org/title/…">
+      </label>
+      <p class="field__hint">Название, автор, описание и обложка загрузятся автоматически.</p>
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--ghost" data-close>Отмена</button>
+        <button type="submit" class="btn btn--accent">Импортировать</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="chapterDialog">
+    <form class="dialog__form" id="chapterForm">
+      <h2 class="dialog__title">Новая глава</h2>
+      <label class="field">
+        <span>Название</span>
+        <input type="text" name="name" maxlength="200" placeholder="Глава 1">
+      </label>
+      <label class="field">
+        <span>Обработанный проект</span>
+        <select name="project_id" id="chapterProject"></select>
+      </label>
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--ghost" data-close>Отмена</button>
+        <button type="submit" class="btn btn--accent">Добавить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog dialog--confirm" id="confirmDialog" aria-labelledby="confirmTitle">
+    <div class="dialog__form">
+      <h2 class="dialog__title" id="confirmTitle">Удалить?</h2>
+      <p class="dialog__text" id="confirmText"></p>
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--ghost" id="confirmCancel">Отмена</button>
+        <button type="button" class="btn btn--danger" id="confirmOk">Удалить</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Просмотр страницы">
+    <img id="lightboxImage" alt="">
+  </div>
+
+  <div class="reader" id="reader" hidden role="dialog" aria-modal="true" aria-label="Чтение главы">
+    <div class="reader__bar">
+      <button type="button" class="reader__close" id="readerClose" aria-label="Закрыть">×</button>
+      <span class="reader__title" id="readerTitle"></span>
+      <span class="reader__zoom" role="group" aria-label="Масштаб">
+        <button type="button" class="reader__zoom-btn" id="readerZoomOut" aria-label="Уменьшить" title="Уменьшить (Ctrl+−)">−</button>
+        <button type="button" class="reader__zoom-btn reader__zoom-pct num" id="readerZoomPct" title="Сбросить масштаб (0)">100%</button>
+        <button type="button" class="reader__zoom-btn" id="readerZoomIn" aria-label="Увеличить" title="Увеличить (Ctrl++)">+</button>
+      </span>
+      <span class="reader__count num" id="readerCount"></span>
+    </div>
+    <div class="reader__stage" id="readerStage">
+      <button type="button" class="reader__nav reader__nav--prev" id="readerPrev" aria-label="Предыдущая страница">‹</button>
+      <div class="reader__viewport" id="readerViewport">
+        <img class="reader__image" id="readerImage" alt="Страница главы" draggable="false">
+      </div>
+      <button type="button" class="reader__nav reader__nav--next" id="readerNext" aria-label="Следующая страница">›</button>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Runtime data: projects, titles, downloaded model, caches
+backend/data/
+backend/models/*.onnx
+backend/models/.cache/
+backend/.pytest_cache/
+.pytest_cache/
+
+# Secrets — only .env.example is tracked
+.env
+.env.local
+
+# Local tooling / OS
+.DS_Store
+.hallmark/
+.claude/
+.idea/
+.vscode/
+*.swp
+*.log
+
+# NOTE: backend/frontend/dist/ is deliberately NOT ignored — the SPA is
+# plain HTML/CSS/JS with no build step, so it is shipped as source.
