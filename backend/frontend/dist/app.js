@@ -372,10 +372,28 @@ function readAsDataURL(file) {
   });
 }
 
+// FastAPI describes a bad request with `detail` as a list of field errors.
+// Printed as is it shows up as "[object Object]", so flatten it to text.
+function detailText(detail) {
+  if (!detail) return '';
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((e) => {
+        const field = Array.isArray(e?.loc) ? e.loc.slice(1).join('.') : '';
+        const msg = e?.msg || e?.type || '';
+        return field ? `${field}: ${msg}` : msg;
+      })
+      .filter(Boolean)
+      .join('; ');
+  }
+  return typeof detail === 'object' ? JSON.stringify(detail) : String(detail);
+}
+
 async function errorText(response, fallback) {
   try {
     const data = await response.json();
-    return data.detail || fallback;
+    return detailText(data.detail) || fallback;
   } catch {
     return fallback;
   }
@@ -845,7 +863,9 @@ async function startChapter(refs) {
   }))) return;
   translateBtn.disabled = true;
   const name = ch.number ? t('chapter.label', { n: ch.number }) : '';
-  const force = ch.status === 'translated' || otherLang;
+  // `otherLang` is `null` for a chapter that was never translated (the `&&`
+  // chain stops at `ch.local_id`): the API wants a real boolean.
+  const force = ch.status === 'translated' || Boolean(otherLang);
   const res = await fetch(`${API_BASE}/api/titles/${title.id}/md-chapters/${ch.id}/translate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
