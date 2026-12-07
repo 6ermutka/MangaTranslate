@@ -14,8 +14,8 @@
     <th width="50%">После</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/before.jpg" alt="Оригинальная страница манги на английском"></td>
-    <td><img src="docs/assets/after.png" alt="Та же страница с русским переводом"></td>
+    <td><img src="docs/assets/before-page.jpg" alt="Оригинальная страница манги на английском"></td>
+    <td><img src="docs/assets/after-page.png" alt="Та же страница с русским переводом"></td>
   </tr>
 </table>
 
@@ -57,15 +57,15 @@
 
 **Лаборатория** — пять стадий обработки одной страницы и лог в реальном времени.
 
-![Лаборатория](docs/assets/screens/lab.webp)
+![Лаборатория](docs/assets/screens/lab-pipeline.webp)
 
 **Тайтл** — языки сканов MangaDex с числом глав, дата выхода и группа у каждой главы.
 
-![Страница тайтла](docs/assets/screens/title.webp)
+![Страница тайтла](docs/assets/screens/title-chapters.webp)
 
 **Правка перевода в читалке** — клик по баблу открывает оригинал и перевод.
 
-![Правка бабла](docs/assets/screens/editor.webp)
+![Правка бабла](docs/assets/screens/reader-edit.webp)
 
 <table>
   <tr>
@@ -73,16 +73,16 @@
     <th width="50%">Сравнение с оригиналом</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/screens/webtoon.webp" alt="Читалка в режиме ленты"></td>
-    <td><img src="docs/assets/screens/compare.webp" alt="Читалка показывает оригинал страницы"></td>
+    <td><img src="docs/assets/screens/reader-webtoon.webp" alt="Читалка в режиме ленты"></td>
+    <td><img src="docs/assets/screens/reader-original.webp" alt="Читалка показывает оригинал страницы"></td>
   </tr>
   <tr>
     <th>Настройки: модель, язык, расход</th>
     <th>Глоссарий и персонажи тайтла</th>
   </tr>
   <tr>
-    <td><img src="docs/assets/screens/settings.webp" alt="Окно настроек"></td>
-    <td><img src="docs/assets/screens/memory.webp" alt="Окно глоссария и персонажей"></td>
+    <td><img src="docs/assets/screens/settings-models.webp" alt="Окно настроек"></td>
+    <td><img src="docs/assets/screens/memory-characters.webp" alt="Окно глоссария и персонажей"></td>
   </tr>
 </table>
 
@@ -322,7 +322,7 @@ MangaTranslate/
 ├── docs/
 │   ├── ARCHITECTURE.md    # подробности внутреннего устройства
 │   ├── API.md             # все эндпоинты с примерами
-│   └── assets/            # before.jpg, after.png
+│   └── assets/            # before-page.jpg, after-page.png и screens/
 ├── scripts/sse-watch.sh   # просмотр SSE-событий проекта в консоли
 └── .github/workflows/     # CI: pytest на push/PR
 ```
