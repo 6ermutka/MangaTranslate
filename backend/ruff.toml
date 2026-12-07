@@ -1,0 +1,14 @@
+target-version = "py311"
+line-length = 120
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "RUF"]
+ignore = [
+    "B008",    # FastAPI's File()/Form() defaults are the intended pattern
+    "B904",    # raise HTTPException inside except: the cause is not useful to clients
+    "RUF001", "RUF002", "RUF003",  # Cyrillic and typographic dashes in strings are on purpose
+]
+
+[lint.per-file-ignores]
+"app/translator.py" = ["E501"]  # LLM prompts: one instruction per line reads better unwrapped
+"tests/*" = ["ASYNC240"]

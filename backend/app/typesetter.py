@@ -10,6 +10,7 @@ effects are left as drawn art.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
@@ -39,19 +40,33 @@ MIN_FONT = 6
 VERTICAL_ASPECT = 2.2
 
 
-@lru_cache(maxsize=1)
-def _covers_cyrillic(path: str, sample: str = "ПриветЁё—«»…") -> bool:
-    """True when the font draws real glyphs for Russian lettering.
+# Letters a font must draw for each supported target language. A font that
+# misses them would make `_sanitize` drop letters from the translation.
+LANG_SAMPLES = {
+    "ru": "ПриветЁё", "uk": "ЇїЄєІіҐґ", "en": "Hello", "es": "ñáéíóú¿¡",
+    "de": "äöüßÄÖÜ", "fr": "éèêçàœ", "pt": "ãõçáâ", "it": "àèìòù",
+    "pl": "ąćęłńóśźż", "tr": "ğışçöüİ",
+}
+TYPOGRAPHY = "—«»…"
 
-    Junk-looking boxes are worse than a plain fallback, and a font without
-    Cyrillic would make `_sanitize` drop almost the whole translation.
-    """
+# Language of the page being typeset. render_page sets it; contextvars keep
+# parallel renders in different threads from seeing each other's language.
+_lang: ContextVar[str] = ContextVar("typeset_lang", default="ru")
+
+
+@lru_cache(maxsize=4096)
+def _covers(path: str, sample: str) -> bool:
+    """True when the font draws real glyphs (not the .notdef box) for `sample`."""
     try:
         font = ImageFont.truetype(path, 20)
     except OSError:
         return False
     notdef = bytes(font.getmask(_NOTDEF))
     return all(bytes(font.getmask(ch)) != notdef for ch in sample)
+
+
+def _covers_cyrillic(path: str) -> bool:
+    return _covers(path, LANG_SAMPLES["ru"] + TYPOGRAPHY)
 
 
 def bundled_fonts() -> list[str]:
@@ -63,29 +78,43 @@ def bundled_fonts() -> list[str]:
     return [str(p) for p in fonts]
 
 
-@lru_cache(maxsize=1)
-def _font_path() -> str:
+@lru_cache(maxsize=16)
+def font_for(lang: str) -> str:
+    """First font (FONT_PATH, bundled comic faces, system) that has `lang`'s letters."""
+    sample = LANG_SAMPLES.get(lang, LANG_SAMPLES["en"])
     candidates = [settings.font_path] if settings.font_path else []
     candidates += bundled_fonts()
     candidates += FONT_CANDIDATES
     for p in candidates:
-        if p and Path(p).exists() and _covers_cyrillic(p):
+        if p and Path(p).exists() and _covers(p, sample):
             return p
     raise RuntimeError(
-        "No font with Cyrillic found. Put a .ttf into backend/assets/fonts "
+        f"No font with {lang} letters found. Put a .ttf into backend/assets/fonts "
         "or set FONT_PATH in .env"
     )
 
 
-@lru_cache(maxsize=64)
+def _font_path() -> str:
+    return font_for(_lang.get())
+
+
+@lru_cache(maxsize=256)
+def _font_file(path: str, size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(path, size)
+
+
 def _font(size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(_font_path(), size)
+    return _font_file(_font_path(), size)
 
 
 def _target(r: Region) -> tuple[float, float, float, float]:
     bx1, by1, bx2, by2 = r.box
     if not r.bubble:
         return bx1, by1, bx2, by2
+    x1: float
+    y1: float
+    x2: float
+    y2: float
     x1, y1, x2, y2 = r.bubble
     px, py = (x2 - x1) * BUBBLE_INSET, (y2 - y1) * BUBBLE_INSET
     x1, y1, x2, y2 = x1 + px, y1 + py, x2 - px, y2 - py
@@ -172,8 +201,8 @@ def _style(clean_bgr: np.ndarray, x1: float, y1: float, x2: float, y2: float):
     return fill, stroke
 
 
-def _outline(has_bubble: bool, size: int) -> int:
-    return 0 if has_bubble else max(2, size // 8)
+def _outline(has_bubble: bool, size: float) -> int:
+    return 0 if has_bubble else max(2, int(size) // 8)
 
 
 # Marks the font may not have. Arrows, hearts and stars are common in manga
@@ -206,11 +235,9 @@ SYMBOL_FALLBACK = {
 _NOTDEF = "\U0010FFFF"
 
 
-@lru_cache(maxsize=1024)
 def _glyph_supported(ch: str) -> bool:
-    """True when the font has a real glyph (not the .notdef box) for `ch`."""
-    font = _font(20)
-    return bytes(font.getmask(ch)) != bytes(font.getmask(_NOTDEF))
+    """True when the current font has a real glyph for `ch`."""
+    return _covers(_font_path(), ch)
 
 
 def _sanitize(text: str) -> str:
@@ -294,11 +321,11 @@ def _merge_overlaps(regions: list[Region]) -> list[Region]:
             continue
 
         bubbles = [r.bubble for r in group if r.bubble]
-        bubble = None
+        bubble: tuple[float, float, float, float] | None = None
         if bubbles:
             bubble = bubbles[0]
             for extra in bubbles[1:]:
-                bubble = _union(tuple(float(c) for c in bubble), extra)
+                bubble = _union(bubble, extra)
         text = " ".join((r.translation or "").strip() for r in group)
         source = " ".join((r.source or "").strip() for r in group).strip()
         merged.append(
@@ -323,7 +350,7 @@ def _layout_boxes(regions: list[Region]) -> dict[int, tuple[float, float, float,
     box for a credits block printed inside that strip; drawing both on the same
     pixels is unreadable, so the parent is cut where the child starts.
     """
-    boxes = {r.id: tuple(float(c) for c in _target(r)) for r in regions}
+    boxes: dict[int, tuple[float, float, float, float]] = {r.id: _target(r) for r in regions}
     GAP = 4.0
     for outer in regions:
         ox1, oy1, ox2, oy2 = boxes[outer.id]
@@ -404,15 +431,23 @@ def _draw_vertical(im: Image.Image, text: str, box: tuple[float, float, float, f
     for line in lines:
         lw = font.getlength(line)
         draw.text(
-            ((h - lw) / 2, y), line, font=font, fill=fill + (255,),
-            stroke_width=outline, stroke_fill=stroke + (255,),
+            ((h - lw) / 2, y), line, font=font, fill=(*fill, 255),
+            stroke_width=outline, stroke_fill=(*stroke, 255),
         )
         y += step
     rotated = canvas.rotate(-90, expand=True)  # 90° clockwise: reads top → bottom
     im.paste(rotated, (int(x1), int(y1)), rotated)
 
 
-def render_page(clean_bgr: np.ndarray, regions: list[Region]) -> np.ndarray:
+def render_page(clean_bgr: np.ndarray, regions: list[Region], lang: str = "ru") -> np.ndarray:
+    token = _lang.set(lang)
+    try:
+        return _render_page(clean_bgr, regions)
+    finally:
+        _lang.reset(token)
+
+
+def _render_page(clean_bgr: np.ndarray, regions: list[Region]) -> np.ndarray:
     img_h = clean_bgr.shape[0]
     max_size = max(16, img_h // 30)
     min_size = max(MIN_FONT + 2, img_h // 130)

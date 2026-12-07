@@ -49,7 +49,7 @@ def _fill_in_bubble(img: np.ndarray, r: Region) -> bool:
     cv2.rectangle(text_zone, (tx1 - PAD, ty1 - PAD), (tx2 + PAD, ty2 + PAD), 255, -1)
 
     # Background brightness: pixels around the text but inside the bubble box
-    ring = cv2.dilate(text_zone, np.ones((15, 15), np.uint8)) & ~text_zone
+    ring = cv2.bitwise_and(cv2.dilate(text_zone, np.ones((15, 15), np.uint8)), cv2.bitwise_not(text_zone))
     samples = gray[ring > 0]
     if samples.size < 30:
         return False
@@ -59,7 +59,7 @@ def _fill_in_bubble(img: np.ndarray, r: Region) -> bool:
 
     bright = (gray > bg_level - 45).astype(np.uint8) * 255
     bright = cv2.morphologyEx(bright, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-    n, lbl, stats, _ = cv2.connectedComponentsWithStats(bright, connectivity=4)
+    n, lbl, _stats, _ = cv2.connectedComponentsWithStats(bright, connectivity=4)
     if n < 2:
         return False
     ring_labels = lbl[(ring > 0) & (bright > 0)]
@@ -74,7 +74,7 @@ def _fill_in_bubble(img: np.ndarray, r: Region) -> bool:
     cv2.drawContours(solid, contours, -1, 255, -1)
     solid = cv2.erode(solid, np.ones((5, 5), np.uint8))
 
-    area = solid & text_zone
+    area = cv2.bitwise_and(solid, text_zone)
     if area.sum() / 255 < 0.5 * (tx2 - tx1) * (ty2 - ty1):
         return False
 

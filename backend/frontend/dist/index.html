@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MangaTranslate · перевод манги</title>
+  <title>MangaTranslate</title>
   <meta name="description" content="Инструмент обработки и перевода страниц манги в реальном времени.">
   <link href="https://fonts.googleapis.com/css2?family=Geologica:wght,CRSV,SHRP@200..500,0,0..100&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
@@ -12,10 +12,19 @@
   <header class="nav">
     <div class="container nav__inner">
       <a class="nav__mark" href="/" data-view="lab">MangaTranslate</a>
-      <nav class="nav__tabs" role="tablist">
-        <button class="nav__tab is-active" data-view="lab" role="tab" aria-selected="true">Лаборатория</button>
-        <button class="nav__tab" data-view="library" role="tab" aria-selected="false">Тайтлы</button>
-      </nav>
+      <div class="nav__right">
+        <nav class="nav__tabs" role="tablist">
+          <button class="nav__tab is-active" data-view="lab" role="tab" aria-selected="true" data-i18n="nav.lab">Лаборатория</button>
+          <button class="nav__tab" data-view="library" role="tab" aria-selected="false" data-i18n="nav.titles">Тайтлы</button>
+        </nav>
+        <button type="button" class="nav__settings" id="settingsBtn" data-i18n-title="settings.open" title="Настройки">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/>
+            <circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>
+          </svg>
+          <span class="nav__settings-summary" id="settingsSummary"></span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -25,12 +34,12 @@
       <section class="hero">
         <div class="container hero__row">
           <div>
-            <h1>Пайплайн перевода манги</h1>
-            <p class="lead">Загрузите страницы и наблюдайте процесс обработки в реальном времени.</p>
+            <h1 data-i18n="lab.heading">Пайплайн перевода манги</h1>
+            <p class="lead" data-i18n="lab.lead">Загрузите страницы и наблюдайте процесс обработки в реальном времени.</p>
           </div>
           <div class="hero__actions">
-            <button type="button" class="btn btn--accent" id="pickFiles">Загрузить страницы</button>
-            <span class="hero__hint" id="uploadHint">PNG, JPG, WEBP · можно перетащить в окно</span>
+            <button type="button" class="btn btn--accent" id="pickFiles" data-i18n="lab.upload">Загрузить страницы</button>
+            <span class="hero__hint" id="uploadHint" data-i18n="lab.uploadHint">PNG, JPG, WEBP · можно перетащить в окно</span>
           </div>
         </div>
       </section>
@@ -41,14 +50,14 @@
             <div class="pipeline__stage" data-stage="0" data-status="pending">
               <div class="pipeline__stage-label">
                 <span class="pipeline__stage-num">01</span>
-                <span class="pipeline__stage-name">Загрузка</span>
+                <span class="pipeline__stage-name" data-i18n="stage.upload">Загрузка</span>
                 <span class="pipeline__stage-meta" data-meta="0"></span>
               </div>
-              <div class="pipeline__frame" data-slot="stage-0" data-alt="Исходная страница манги">
+              <div class="pipeline__frame" data-slot="stage-0">
                 <div class="pipeline__upload" id="uploadZone">
                   <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/bmp" multiple hidden>
                   <div class="pipeline__upload-icon">↑</div>
-                  <div class="pipeline__upload-text">Загрузить страницы</div>
+                  <div class="pipeline__upload-text" data-i18n="lab.upload">Загрузить страницы</div>
                 </div>
               </div>
             </div>
@@ -56,7 +65,7 @@
             <div class="pipeline__stage" data-stage="1" data-status="pending">
               <div class="pipeline__stage-label">
                 <span class="pipeline__stage-num">02</span>
-                <span class="pipeline__stage-name">Детекция баблов</span>
+                <span class="pipeline__stage-name" data-i18n="stage.detect">Детекция баблов</span>
                 <span class="pipeline__stage-meta" data-meta="1"></span>
               </div>
               <div class="pipeline__frame"></div>
@@ -65,7 +74,7 @@
             <div class="pipeline__stage" data-stage="2" data-status="pending">
               <div class="pipeline__stage-label">
                 <span class="pipeline__stage-num">03</span>
-                <span class="pipeline__stage-name">Распознавание текста</span>
+                <span class="pipeline__stage-name" data-i18n="stage.recognize">Распознавание текста</span>
                 <span class="pipeline__stage-meta" data-meta="2"></span>
               </div>
               <div class="pipeline__frame"></div>
@@ -74,7 +83,7 @@
             <div class="pipeline__stage" data-stage="3" data-status="pending">
               <div class="pipeline__stage-label">
                 <span class="pipeline__stage-num">04</span>
-                <span class="pipeline__stage-name">Очистка</span>
+                <span class="pipeline__stage-name" data-i18n="stage.clean">Очистка</span>
                 <span class="pipeline__stage-meta" data-meta="3"></span>
               </div>
               <div class="pipeline__frame"></div>
@@ -83,7 +92,7 @@
             <div class="pipeline__stage" data-stage="4" data-status="pending">
               <div class="pipeline__stage-label">
                 <span class="pipeline__stage-num">05</span>
-                <span class="pipeline__stage-name">Перевод</span>
+                <span class="pipeline__stage-name" data-i18n="stage.translate">Перевод</span>
                 <span class="pipeline__stage-meta" data-meta="4"></span>
               </div>
               <div class="pipeline__frame"></div>
@@ -92,10 +101,15 @@
 
           <p class="pipeline__notice" id="notice" role="status" hidden></p>
 
+          <div class="lab-actions" id="labActions" hidden>
+            <button type="button" class="btn btn--small" id="labOpenReader" data-i18n="lab.openReader">Открыть в читалке и править</button>
+            <span class="field__hint" id="labUsage"></span>
+          </div>
+
           <div class="logs" id="logs" hidden>
             <div class="logs__head">
-              <span class="logs__title">Лог обработки</span>
-              <button type="button" class="logs__clear" id="logsClear">Очистить</button>
+              <span class="logs__title" data-i18n="logs.title">Лог обработки</span>
+              <button type="button" class="logs__clear" id="logsClear" data-i18n="logs.clear">Очистить</button>
             </div>
             <div class="logs__body" id="logsBody" role="log" aria-live="polite"></div>
           </div>
@@ -107,19 +121,19 @@
           <div class="stats__grid">
             <div class="stat">
               <div class="stat__value num" id="statPages">0</div>
-              <div class="stat__label">страниц обработано</div>
+              <div class="stat__label" data-i18n="stats.pages">страниц обработано</div>
             </div>
             <div class="stat">
               <div class="stat__value num" id="statBubbles">0</div>
-              <div class="stat__label">баблов обнаружено</div>
+              <div class="stat__label" data-i18n="stats.bubbles">баблов обнаружено</div>
             </div>
             <div class="stat">
               <div class="stat__value num" id="statChars">0</div>
-              <div class="stat__label">символов распознано</div>
+              <div class="stat__label" data-i18n="stats.chars">символов распознано</div>
             </div>
             <div class="stat">
               <div class="stat__value num" id="statTime">0.0</div>
-              <div class="stat__label">секунд обработки</div>
+              <div class="stat__label" data-i18n="stats.time">секунд обработки</div>
             </div>
           </div>
         </div>
@@ -131,13 +145,13 @@
       <section class="hero hero--compact">
         <div class="container hero__row">
           <div>
-            <h1>Тайтлы</h1>
-            <p class="lead">Библиотека обработанных глав. Откройте обложку, чтобы выбрать главу.</p>
+            <h1 data-i18n="library.heading">Тайтлы</h1>
+            <p class="lead" data-i18n="library.lead">Библиотека обработанных глав. Откройте обложку, чтобы выбрать главу.</p>
           </div>
           <div class="hero__actions">
             <div class="hero__buttons">
-              <button type="button" class="btn btn--accent" id="importBtn">Импорт из MangaDex</button>
-              <button type="button" class="btn" id="addTitleBtn">Добавить тайтл</button>
+              <button type="button" class="btn btn--accent" id="importBtn" data-i18n="library.import">Импорт из MangaDex</button>
+              <button type="button" class="btn" id="addTitleBtn" data-i18n="library.add">Добавить тайтл</button>
             </div>
           </div>
         </div>
@@ -146,7 +160,7 @@
       <section class="library">
         <div class="container">
           <div class="library__grid" id="titleGrid"></div>
-          <p class="library__empty" id="titleEmpty" hidden>
+          <p class="library__empty" id="titleEmpty" hidden data-i18n="library.empty">
             Пока пусто. Добавьте тайтл — обложку и название, — затем привяжите к нему главы.
           </p>
         </div>
@@ -156,7 +170,7 @@
     <!-- ── Title detail ───────────────────────────────────────────────── -->
     <section class="view" id="view-title" hidden>
       <section class="container title-detail">
-        <button type="button" class="btn btn--ghost title-detail__back" id="backToLibrary">← Все тайтлы</button>
+        <button type="button" class="btn btn--ghost title-detail__back" id="backToLibrary" data-i18n="title.back">← Все тайтлы</button>
         <div class="title-detail__head">
           <div class="title-detail__cover" id="titleCover"></div>
           <div class="title-detail__info">
@@ -164,13 +178,19 @@
             <p class="title-detail__author" id="titleAuthor"></p>
             <p class="lead" id="titleDescription"></p>
             <div class="title-detail__actions">
-              <button type="button" class="btn btn--accent" id="addChapterBtn">Добавить главу</button>
-              <button type="button" class="btn btn--danger" id="deleteTitleBtn">Удалить тайтл</button>
+              <button type="button" class="btn btn--accent" id="addChapterBtn" data-i18n="title.addChapter">Добавить главу</button>
+              <button type="button" class="btn" id="memoryBtn" data-i18n="memory.open">Глоссарий и персонажи</button>
+              <button type="button" class="btn btn--danger" id="deleteTitleBtn" data-i18n="title.delete">Удалить тайтл</button>
             </div>
           </div>
         </div>
+        <div class="langbar" id="langBar" hidden>
+          <span class="langbar__label" data-i18n="title.scanLang">Язык сканов</span>
+          <div class="langbar__chips" id="langChips" role="radiogroup" data-i18n-aria="title.scanLang"></div>
+          <button type="button" class="langbar__refresh" id="langRefresh" data-i18n-title="title.refresh" title="Обновить с MangaDex">↻</button>
+        </div>
         <ol class="chapters" id="chapterList"></ol>
-        <p class="library__empty" id="chapterEmpty" hidden>Глав пока нет.</p>
+        <p class="library__empty" id="chapterEmpty" hidden data-i18n="title.noChapters">Глав пока нет.</p>
       </section>
     </section>
   </main>
@@ -182,100 +202,210 @@
   </footer>
 
   <!-- Dialogs -->
+  <dialog class="dialog dialog--wide" id="settingsDialog" aria-labelledby="settingsTitle">
+    <form class="dialog__form" id="settingsForm">
+      <h2 class="dialog__title" id="settingsTitle" data-i18n="settings.title">Настройки</h2>
+      <p class="field__hint" data-i18n="settings.globalHint">Действуют сразу на всё: лабораторию, перевод глав и читалку.</p>
+
+      <fieldset class="setting">
+        <legend class="setting__label" data-i18n="settings.model">Модель перевода</legend>
+        <p class="field__hint" data-i18n="settings.modelHint">Модель должна видеть картинки: текст со страницы читается по изображению. Множитель — расход баланса относительно ×1.</p>
+        <div class="models" id="modelList"></div>
+        <div class="models__tools">
+          <button type="button" class="btn btn--ghost btn--small" id="checkAllModels" data-i18n="settings.checkAll">Проверить все модели</button>
+          <span class="field__hint" id="checkAllStatus"></span>
+        </div>
+      </fieldset>
+
+      <div class="settings__grid">
+        <label class="field">
+          <span data-i18n="settings.target">Язык перевода</span>
+          <select name="target_lang" id="targetLang"></select>
+        </label>
+        <label class="field">
+          <span data-i18n="settings.workers">Страниц параллельно</span>
+          <select name="chapter_workers" id="chapterWorkers"></select>
+        </label>
+      </div>
+
+      <fieldset class="setting">
+        <legend class="setting__label" data-i18n="usage.title">Расход</legend>
+        <p class="field__hint" data-i18n="usage.hint">Токены всех запросов к модели. «С множителем» — сколько это стоит в балансе провайдера: токены × множитель модели.</p>
+        <div class="usage" id="usageGrid"></div>
+        <div class="usage__models" id="usageModels"></div>
+      </fieldset>
+
+      <fieldset class="setting">
+        <legend class="setting__label" data-i18n="settings.ui">Язык интерфейса</legend>
+        <div class="segmented" role="radiogroup">
+          <label class="segmented__item"><input type="radio" name="ui_lang" value="ru"><span>Русский</span></label>
+          <label class="segmented__item"><input type="radio" name="ui_lang" value="en"><span>English</span></label>
+        </div>
+      </fieldset>
+
+      <p class="field__hint settings__error" id="settingsError" hidden></p>
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Отмена</button>
+        <button type="submit" class="btn btn--accent" data-i18n="common.save">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog dialog--wide" id="memoryDialog" aria-labelledby="memoryTitle">
+    <form class="dialog__form" id="memoryForm">
+      <h2 class="dialog__title" id="memoryTitle" data-i18n="memory.open">Глоссарий и персонажи</h2>
+      <p class="field__hint" data-i18n="memory.hint">Общие для всех глав тайтла: модель переводит термины из глоссария всегда одинаково и помнит пол персонажей между главами.</p>
+
+      <label class="field">
+        <span data-i18n="memory.glossary">Глоссарий</span>
+        <textarea name="glossary" id="glossaryText" rows="7" spellcheck="false" data-i18n-placeholder="memory.glossaryPh"></textarea>
+      </label>
+      <p class="field__hint" data-i18n="memory.glossaryHint">Одна строка — один термин: «оригинал = перевод».</p>
+
+      <fieldset class="setting">
+        <legend class="setting__label" data-i18n="memory.characters">Персонажи</legend>
+        <p class="field__hint" data-i18n="memory.charactersHint">Модель добавляет их сама по ходу перевода. Поправьте пол, если она ошиблась, — от него зависят окончания.</p>
+        <div class="people" id="peopleList"></div>
+        <div class="models__tools">
+          <button type="button" class="btn btn--ghost btn--small" id="addPerson" data-i18n="memory.addPerson">Добавить персонажа</button>
+        </div>
+      </fieldset>
+
+      <p class="field__hint settings__error" id="memoryError" hidden></p>
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Отмена</button>
+        <button type="submit" class="btn btn--accent" data-i18n="common.save">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="dialog" id="titleDialog">
     <form class="dialog__form" id="titleForm">
-      <h2 class="dialog__title">Новый тайтл</h2>
+      <h2 class="dialog__title" data-i18n="titleForm.heading">Новый тайтл</h2>
       <label class="field">
-        <span>Название</span>
-        <input type="text" name="name" required maxlength="200" placeholder="Например, «Лабиринт Макумбы»">
+        <span data-i18n="titleForm.name">Название</span>
+        <input type="text" name="name" required maxlength="200" data-i18n-placeholder="titleForm.namePh" placeholder="Например, «Лабиринт Макумбы»">
       </label>
       <label class="field">
-        <span>Автор</span>
-        <input type="text" name="author" maxlength="200" placeholder="Необязательно">
+        <span data-i18n="titleForm.author">Автор</span>
+        <input type="text" name="author" maxlength="200" data-i18n-placeholder="common.optional" placeholder="Необязательно">
       </label>
       <label class="field">
-        <span>Описание</span>
-        <textarea name="description" rows="3" maxlength="2000" placeholder="Необязательно"></textarea>
+        <span data-i18n="titleForm.description">Описание</span>
+        <textarea name="description" rows="3" maxlength="2000" data-i18n-placeholder="common.optional" placeholder="Необязательно"></textarea>
       </label>
       <label class="field">
-        <span>Обложка</span>
+        <span data-i18n="titleForm.cover">Обложка</span>
         <input type="file" name="cover" accept="image/png,image/jpeg,image/webp">
       </label>
       <div class="dialog__actions">
-        <button type="button" class="btn btn--ghost" data-close>Отмена</button>
-        <button type="submit" class="btn btn--accent">Создать</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Отмена</button>
+        <button type="submit" class="btn btn--accent" data-i18n="common.create">Создать</button>
       </div>
     </form>
   </dialog>
 
   <dialog class="dialog" id="importDialog">
     <form class="dialog__form" id="importForm">
-      <h2 class="dialog__title">Импорт из MangaDex</h2>
+      <h2 class="dialog__title" data-i18n="import.heading">Импорт из MangaDex</h2>
       <label class="field">
-        <span>Ссылка на тайтл</span>
+        <span data-i18n="import.url">Ссылка на тайтл</span>
         <input type="url" name="url" required placeholder="https://mangadex.org/title/…">
       </label>
-      <p class="field__hint">Название, автор, описание и обложка загрузятся автоматически.</p>
+      <p class="field__hint" data-i18n="import.hint">Название, автор, описание и обложка загрузятся автоматически.</p>
       <div class="dialog__actions">
-        <button type="button" class="btn btn--ghost" data-close>Отмена</button>
-        <button type="submit" class="btn btn--accent">Импортировать</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Отмена</button>
+        <button type="submit" class="btn btn--accent" data-i18n="import.submit">Импортировать</button>
       </div>
     </form>
   </dialog>
 
   <dialog class="dialog" id="chapterDialog">
     <form class="dialog__form" id="chapterForm">
-      <h2 class="dialog__title">Новая глава</h2>
+      <h2 class="dialog__title" data-i18n="chapterForm.heading">Новая глава</h2>
       <label class="field">
-        <span>Название</span>
-        <input type="text" name="name" maxlength="200" placeholder="Глава 1">
+        <span data-i18n="titleForm.name">Название</span>
+        <input type="text" name="name" maxlength="200" data-i18n-placeholder="chapterForm.namePh" placeholder="Глава 1">
       </label>
       <label class="field">
-        <span>Обработанный проект</span>
+        <span data-i18n="chapterForm.project">Обработанный проект</span>
         <select name="project_id" id="chapterProject"></select>
       </label>
       <div class="dialog__actions">
-        <button type="button" class="btn btn--ghost" data-close>Отмена</button>
-        <button type="submit" class="btn btn--accent">Добавить</button>
+        <button type="button" class="btn btn--ghost" data-close data-i18n="common.cancel">Отмена</button>
+        <button type="submit" class="btn btn--accent" data-i18n="common.add">Добавить</button>
       </div>
     </form>
   </dialog>
 
   <dialog class="dialog dialog--confirm" id="confirmDialog" aria-labelledby="confirmTitle">
     <div class="dialog__form">
-      <h2 class="dialog__title" id="confirmTitle">Удалить?</h2>
+      <h2 class="dialog__title" id="confirmTitle"></h2>
       <p class="dialog__text" id="confirmText"></p>
       <div class="dialog__actions">
-        <button type="button" class="btn btn--ghost" id="confirmCancel">Отмена</button>
-        <button type="button" class="btn btn--danger" id="confirmOk">Удалить</button>
+        <button type="button" class="btn btn--ghost" id="confirmCancel" data-i18n="common.cancel">Отмена</button>
+        <button type="button" class="btn btn--danger" id="confirmOk" data-i18n="common.delete">Удалить</button>
       </div>
     </div>
   </dialog>
 
-  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Просмотр страницы">
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" data-i18n-aria="lightbox.label">
     <img id="lightboxImage" alt="">
   </div>
 
-  <div class="reader" id="reader" hidden role="dialog" aria-modal="true" aria-label="Чтение главы">
+  <div class="reader" id="reader" hidden role="dialog" aria-modal="true" data-i18n-aria="reader.label">
     <div class="reader__bar">
-      <button type="button" class="reader__close" id="readerClose" aria-label="Закрыть">×</button>
+      <button type="button" class="reader__close" id="readerClose" data-i18n-aria="common.close">×</button>
       <span class="reader__title" id="readerTitle"></span>
-      <span class="reader__zoom" role="group" aria-label="Масштаб">
-        <button type="button" class="reader__zoom-btn" id="readerZoomOut" aria-label="Уменьшить" title="Уменьшить (Ctrl+−)">−</button>
-        <button type="button" class="reader__zoom-btn reader__zoom-pct num" id="readerZoomPct" title="Сбросить масштаб (0)">100%</button>
-        <button type="button" class="reader__zoom-btn" id="readerZoomIn" aria-label="Увеличить" title="Увеличить (Ctrl++)">+</button>
+      <span class="reader__tools" role="group">
+        <button type="button" class="reader__tool" id="readerMode" aria-pressed="false" data-i18n="reader.webtoon" data-i18n-title="reader.webtoonHint">Лента</button>
+        <button type="button" class="reader__tool" id="readerCompare" aria-pressed="false" data-i18n="reader.compare" data-i18n-title="reader.compareHint">Оригинал</button>
+        <button type="button" class="reader__tool" id="readerEdit" aria-pressed="false" data-i18n="reader.edit" data-i18n-title="reader.editHint">Правка</button>
+      </span>
+      <span class="reader__zoom" role="group" data-i18n-aria="reader.zoom">
+        <button type="button" class="reader__zoom-btn" id="readerZoomOut" data-i18n-aria="reader.zoomOut" data-i18n-title="reader.zoomOutHint">−</button>
+        <button type="button" class="reader__zoom-btn reader__zoom-pct num" id="readerZoomPct" data-i18n-title="reader.zoomReset">100%</button>
+        <button type="button" class="reader__zoom-btn" id="readerZoomIn" data-i18n-aria="reader.zoomIn" data-i18n-title="reader.zoomInHint">+</button>
       </span>
       <span class="reader__count num" id="readerCount"></span>
     </div>
     <div class="reader__stage" id="readerStage">
-      <button type="button" class="reader__nav reader__nav--prev" id="readerPrev" aria-label="Предыдущая страница">‹</button>
+      <button type="button" class="reader__nav reader__nav--prev" id="readerPrev" data-i18n-aria="reader.prev">‹</button>
       <div class="reader__viewport" id="readerViewport">
-        <img class="reader__image" id="readerImage" alt="Страница главы" draggable="false">
+        <div class="reader__page" id="readerPage">
+          <img class="reader__image" id="readerImage" alt="" draggable="false">
+          <div class="reader__boxes" id="readerBoxes" hidden></div>
+          <span class="reader__badge" id="readerBadge" hidden data-i18n="reader.original">оригинал</span>
+        </div>
+        <div class="reader__strip" id="readerStrip" hidden></div>
       </div>
-      <button type="button" class="reader__nav reader__nav--next" id="readerNext" aria-label="Следующая страница">›</button>
+      <button type="button" class="reader__nav reader__nav--next" id="readerNext" data-i18n-aria="reader.next">›</button>
+
+      <form class="reader__editor" id="regionEditor" hidden>
+        <div class="reader__editor-head">
+          <span data-i18n="editor.title">Правка бабла</span>
+          <button type="button" class="reader__editor-close" id="editorClose" data-i18n-aria="common.close">×</button>
+        </div>
+        <label class="field">
+          <span data-i18n="editor.source">Оригинал</span>
+          <textarea id="editorSource" rows="3" readonly></textarea>
+        </label>
+        <label class="field">
+          <span data-i18n="editor.translation">Перевод</span>
+          <textarea id="editorText" rows="4" maxlength="2000"></textarea>
+        </label>
+        <p class="field__hint settings__error" id="editorError" hidden></p>
+        <div class="dialog__actions">
+          <span class="field__hint reader__editor-hint" data-i18n="editor.hint">Ctrl+Enter — сохранить</span>
+          <button type="submit" class="btn btn--accent btn--small" id="editorSave" data-i18n="common.save">Сохранить</button>
+        </div>
+      </form>
     </div>
   </div>
 
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

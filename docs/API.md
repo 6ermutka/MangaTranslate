@@ -123,24 +123,32 @@ curl -F files=@01.png -F files=@02.png -F title="Глава 1" \
 Принимает ссылку на тайтл, главу или голый UUID. Подтягивает название, автора,
 описание (Markdown чистится), обложку. `400` — ссылка не распознана.
 
-### `GET /api/titles/{tid}/md-chapters`
+### `GET /api/titles/{tid}/md-chapters?lang=en&refresh=1`
 
-Главы с MangaDex + локальный прогресс:
+Языки сканов тайтла и главы выбранного языка с локальным прогрессом.
+Без `lang` — язык, выбранный в прошлый раз (иначе английский или самый полный);
+явный `lang` запоминается для тайтла. Список всех языков кэшируется на 10 минут,
+`refresh=1` перечитывает его с MangaDex.
 
 ```json
-[
-  {
-    "id": "…", "number": "1", "title": "", "language": "en",
-    "pages": 18, "volume": "1", "publish_at": "2024-…",
-    "external": false, "external_url": "",
-    "local_id": "a1b2c3d4", "status": "translated",
-    "translated_pages": 18, "total_pages": 18, "error": null
-  }
-]
+{
+  "language": "en",
+  "languages": [{"code": "en", "chapters": 100, "external": 0}, {"code": "id", "chapters": 73, "external": 0}],
+  "chapters": [
+    {
+      "id": "…", "number": "1", "title": "", "language": "en", "group": "Mangascammers",
+      "pages": 18, "volume": "1", "publish_at": "2024-03-06T16:42:06+00:00",
+      "external": false, "external_url": "",
+      "local_id": "a1b2c3d4", "status": "translated", "target_lang": "ru",
+      "translated_pages": 18, "total_pages": 18, "error": null,
+      "usage": {"tokens": 61200, "cost": 91800.0, "requests": 18},
+      "estimate": null
+    }
+  ]
+}
 ```
 
-Если на выбранном языке хостящихся глав нет, возвращаются внешние
-(`external: true` — у них есть только `external_url`) или главы другого языка.
+Внешние главы (`external: true`, только `external_url`) перевести нельзя.
 
 ### `POST /api/titles/{tid}/md-chapters/{mcid}/translate`
 
@@ -181,6 +189,45 @@ curl -F files=@01.png -F files=@02.png -F title="Глава 1" \
 JOB=$(curl -s -X POST localhost:8000/api/titles/$T/chapters/$C/pdf | jq -r .job_id)
 curl -OJ localhost:8000/api/titles/$T/chapters/$C/pdf/$JOB/file
 ```
+
+## Правка перевода
+
+### `GET /api/projects/{pid}/pages/{index}/regions` · `GET /api/titles/{tid}/chapters/{cid}/pages/{index}/regions`
+
+`{"width", "height", "status", "regions": [{"id", "box", "bubble", "source", "translation", …}]}` —
+координаты в пикселях исходной страницы.
+
+### `PATCH /api/titles/{tid}/chapters/{cid}/pages/{index}/regions/{rid}`
+
+Тело `{"translation": "..."}`. Страницы глав рендерятся на лету, поэтому следующий
+запрос страницы уже покажет новый текст. Пока глава переводится — `409`.
+Для лаборатории — `PATCH /api/projects/{pid}/pages/{index}/regions/{rid}`: если
+страница уже свёрстана, она перерисовывается сразу.
+
+## Память тайтла
+
+- `PATCH /api/titles/{tid}` принимает `glossary: {"оригинал": "перевод"}` (пустые пары отбрасываются).
+- `PUT /api/titles/{tid}/characters` — список `{"name", "gender", "notes"}`, заменяет память персонажей.
+  Модель дополняет её после каждой главы; пол, выставленный вручную, не перезаписывается.
+
+## Настройки и расход
+
+### `GET /api/settings` · `PUT /api/settings`
+
+`prefs`: `model` (пусто — `LLM_MODEL` из `.env`), `target_lang`, `ui_lang` (`ru`/`en`),
+`chapter_workers` (0 — по умолчанию). В ответе также каталог `models` с множителями
+и список `target_langs`. Недопустимые значения — `400`.
+
+### `POST /api/settings/check-model`
+
+`{"model": "gpt-6.1-terra"}` → `{"ok", "seconds", "text", "error"}`: модели отправляется
+картинка с известным текстом; `ok` — прочитала.
+
+### `GET /api/settings/usage`
+
+`today` / `month` / `total` — `{requests, input, cached, output, tokens, cost}`;
+`cost` = токены × множитель модели. `models` — то же по моделям. У каждой главы в
+`md-chapters` есть `usage` (сколько стоила) и `estimate` (прогноз для оставшихся страниц).
 
 ## Коды ошибок
 

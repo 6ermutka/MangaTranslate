@@ -18,11 +18,15 @@ import numpy as np
 
 from .config import settings
 from .llm import complete_json, image_to_data_url
-from .models import Character, Page, Project
+from .models import Character, Gender, Page, Project
 
 LANG_NAMES = {
-    "en": "English", "ja": "Japanese", "ko": "Korean", "zh": "Chinese",
-    "ru": "Russian", "auto": "the original language",
+    "en": "English", "ja": "Japanese", "ja-ro": "romanized Japanese", "ko": "Korean",
+    "ko-ro": "romanized Korean", "zh": "Chinese", "zh-hk": "Traditional Chinese",
+    "ru": "Russian", "uk": "Ukrainian", "es": "Spanish", "es-la": "Latin American Spanish",
+    "pt": "Portuguese", "pt-br": "Brazilian Portuguese", "fr": "French", "de": "German",
+    "it": "Italian", "pl": "Polish", "tr": "Turkish", "id": "Indonesian", "vi": "Vietnamese",
+    "th": "Thai", "ar": "Arabic", "auto": "the original language",
 }
 
 GENDERS = ["female", "male", "neutral", "unknown"]
@@ -364,7 +368,8 @@ def _merge_characters(project: Project, found: list[dict]) -> None:
         if not name:
             continue
         existing = known.get(name.lower())
-        gender = c.get("gender") if c.get("gender") in GENDERS else "unknown"
+        raw_gender = c.get("gender")
+        gender: Gender = raw_gender if raw_gender in GENDERS else "unknown"
         if existing:
             # The user's manual choice wins; only fill in what is still unknown
             if existing.gender == "unknown":

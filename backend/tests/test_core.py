@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
-from pathlib import Path
 
-from app import chapters, cleaner, detector, library, llm, mangadex, pipeline, store, typesetter, translator
+from app import chapters, cleaner, detector, library, llm, mangadex, pipeline, store, translator, typesetter
 from app.models import Page, Project, Region
-
 
 # ── llm ───────────────────────────────────────────────────────────────────
 
@@ -171,7 +170,7 @@ def test_nested_region_is_carved_out_of_the_parent():
     strip = Region(id=1, box=(928, 28, 1003, 1378), translation="Полоса")
     credits = Region(id=2, box=(920, 1036, 1003, 1376), translation="Авторы")
     layout = typesetter._layout_boxes([strip, credits])
-    ox1, oy1, ox2, oy2 = layout[1]
+    _ox1, oy1, _ox2, oy2 = layout[1]
     assert oy2 <= 1036 - 4  # the strip stops before the credits block
     assert oy1 == 28
     assert layout[2] == (920.0, 1036.0, 1003.0, 1376.0)
@@ -405,14 +404,15 @@ def test_remote_chapters_merge_local_progress(temp_library, monkeypatch):
     title.chapters[0].pages = [Page(index=0, file="", width=1, height=1, status="translated")]
     library.save(title)
 
-    async def fake_list(manga_id, lang=None):
+    async def fake_list(manga_id, lang=None, include_external=False):
         return [
             {"id": "mc1", "number": "1", "title": "", "language": "en", "pages": 20},
             {"id": "mc2", "number": "2", "title": "", "language": "en", "pages": 18},
         ]
 
     monkeypatch.setattr(chapters.mangadex, "chapter_list", fake_list)
-    rows = asyncio.run(chapters.remote_chapters(library.load(t.id)))
+    chapters._feed_cache.clear()
+    rows = asyncio.run(chapters.remote_chapters(library.load(t.id)))["chapters"]
     by_id = {r["id"]: r for r in rows}
     assert by_id["mc1"]["local_id"] == ch.id
     assert by_id["mc1"]["status"] == "translating"
@@ -531,7 +531,7 @@ def _stub_pipeline(monkeypatch, download=None, combine=None):
 def test_chapter_pages_run_in_parallel(temp_library, monkeypatch):
     t, ch = _md_chapter(temp_library)
     _stub_pipeline(monkeypatch)
-    monkeypatch.setattr(chapters.settings, "chapter_workers", 3)
+    monkeypatch.setattr(chapters.prefs.settings, "chapter_workers", 3)
     state = {"now": 0, "peak": 0}
 
     async def slow(url):
@@ -730,7 +730,7 @@ def test_parallel_chapters_do_not_clobber_each_other(temp_library, monkeypatch):
     monkeypatch.setattr(chapters, "_decode", lambda data: np.zeros((10, 10, 3), np.uint8))
     monkeypatch.setattr(chapters, "_detect_regions", lambda img, lang: [Region(id=1, box=(1, 1, 5, 5))])
     monkeypatch.setattr(chapters, "recognize_and_translate_page", fake_combined)
-    monkeypatch.setattr(chapters.settings, "chapter_workers", 3)
+    monkeypatch.setattr(chapters.prefs.settings, "chapter_workers", 3)
 
     async def go():
         await asyncio.gather(chapters._run(t.id, c1.id), chapters._run(t.id, c2.id))
@@ -776,8 +776,8 @@ def test_retry_delay_is_longer_for_concurrency_limit():
 
 
 def test_concurrency_limit_gets_extra_attempts(monkeypatch):
-    monkeypatch.setattr(llm.settings, "codex_api_key", "k")
-    monkeypatch.setattr(llm.settings, "codex_retries", 2)
+    monkeypatch.setattr(llm.settings, "llm_api_key", "k")
+    monkeypatch.setattr(llm.settings, "llm_retries", 2)
     monkeypatch.setattr(llm, "_retry_delay", lambda resp, attempt, code="": 0.0)
 
     calls = {"n": 0}
@@ -796,8 +796,8 @@ def test_concurrency_limit_gets_extra_attempts(monkeypatch):
 
 
 def test_llm_caps_requests_in_flight(monkeypatch):
-    monkeypatch.setattr(llm.settings, "codex_api_key", "k")
-    monkeypatch.setattr(llm.settings, "codex_concurrency", 2)
+    monkeypatch.setattr(llm.settings, "llm_api_key", "k")
+    monkeypatch.setattr(llm.settings, "llm_concurrency", 2)
     monkeypatch.setattr(llm, "_limiter", None)
     state = {"now": 0, "peak": 0}
 
@@ -858,10 +858,10 @@ def test_pdf_endpoint_runs_in_the_event_loop():
     # "no running event loop".
     import inspect
 
-    from app import main
+    from app.api import titles
 
-    assert inspect.iscoroutinefunction(main.build_chapter_pdf)
-    assert inspect.iscoroutinefunction(main.translate_md_chapter)
+    assert inspect.iscoroutinefunction(titles.build_chapter_pdf)
+    assert inspect.iscoroutinefunction(titles.translate_md_chapter)
 
 
 # ── typesetter fonts ─────────────────────────────────────────────────────
@@ -878,3 +878,41 @@ def test_bundled_fonts_prefer_the_anime_face(tmp_path, monkeypatch):
 @pytest.mark.skipif(not _font_available(), reason="no font installed")
 def test_chosen_font_covers_cyrillic():
     assert typesetter._covers_cyrillic(typesetter._font_path())
+
+
+# ── title memory: glossary and characters carry over between chapters ────
+
+
+def test_chapter_gets_title_glossary_and_remembers_characters(temp_library, monkeypatch):
+    from app.models import Character
+
+    t, ch = _md_chapter(temp_library)
+    library.update(t.id, glossary={"Macumba": "Макумба", "  ": "x"})
+    library.set_characters(t.id, [Character(name="Sachi", gender="female")])
+    seen = {}
+
+    async def combined(project, page, img):
+        seen["glossary"] = dict(project.glossary)
+        seen["known"] = [c.name for c in project.characters]
+        page.regions[0].translation = "Привет"
+        if not any(c.name == "Rei" for c in project.characters):
+            project.characters.append(Character(name="Rei", gender="male"))
+
+    _stub_pipeline(monkeypatch, combine=combined)
+    asyncio.run(chapters._run(t.id, ch.id))
+
+    assert seen["glossary"] == {"Macumba": "Макумба"}  # blank entries are dropped
+    assert "Sachi" in seen["known"]
+    title = library.load(t.id)
+    assert {c.name: c.gender for c in title.characters} == {"Sachi": "female", "Rei": "male"}
+
+
+def test_remembered_characters_keep_manual_gender(temp_library):
+    from app.models import Character
+
+    t = library.create("Т")
+    library.set_characters(t.id, [Character(name="Sachi", gender="female"), Character(name="sachi")])
+    library.remember_characters(t.id, [Character(name="SACHI", gender="male", notes="лучник")])
+    [sachi] = library.load(t.id).characters  # duplicates by case are merged
+    assert sachi.gender == "female"  # set by hand: not overwritten
+    assert sachi.notes == "лучник"  # was empty: filled in

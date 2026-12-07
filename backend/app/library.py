@@ -7,7 +7,6 @@ library links a title straight to the translated pages.
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import tempfile
@@ -17,7 +16,7 @@ import uuid
 from pathlib import Path
 
 from .config import settings
-from .models import Chapter, Title
+from .models import Chapter, Character, Title
 
 ROOT = settings.data_dir / "titles"
 _lock = threading.RLock()
@@ -137,12 +136,56 @@ def create(
 def update(tid: str, **fields) -> Title:
     with _lock:
         title = load(tid)
-        for key in ("name", "author", "description"):
+        for key in ("name", "author", "description", "source_lang"):
             if key in fields and fields[key] is not None:
                 setattr(title, key, str(fields[key]).strip())
+        if fields.get("glossary") is not None:
+            title.glossary = {
+                str(k).strip(): str(v).strip()
+                for k, v in fields["glossary"].items()
+                if str(k).strip() and str(v).strip()
+            }
         if not title.name:
             raise LibraryError("У тайтла должно быть название")
         return save(title)
+
+
+def set_characters(tid: str, characters: list[Character]) -> Title:
+    with _lock:
+        title = load(tid)
+        seen: set[str] = set()
+        title.characters = []
+        for ch in characters:
+            name = ch.name.strip()
+            if name and name.lower() not in seen:
+                seen.add(name.lower())
+                title.characters.append(ch.model_copy(update={"name": name, "notes": ch.notes.strip()}))
+        return save(title)
+
+
+def remember_characters(tid: str, characters: list[Character]) -> None:
+    """Merge characters met in a chapter into the title's memory.
+
+    Re-reads the title under the lock: a chapter job's snapshot is stale.
+    A gender set before (by hand or by an earlier chapter) is kept.
+    """
+    with _lock:
+        try:
+            title = load(tid)
+        except FileNotFoundError:
+            return
+        known = {c.name.lower(): c for c in title.characters}
+        for ch in characters:
+            existing = known.get(ch.name.lower())
+            if existing is None:
+                title.characters.append(ch.model_copy())
+                known[ch.name.lower()] = title.characters[-1]
+            else:
+                if existing.gender == "unknown":
+                    existing.gender = ch.gender
+                if not existing.notes:
+                    existing.notes = ch.notes
+        save(title)
 
 
 def delete(tid: str) -> None:

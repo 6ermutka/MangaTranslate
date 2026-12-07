@@ -13,8 +13,8 @@ import contextlib
 import logging
 import time
 
-from . import cleaner, detector, store, typesetter
-from .models import Page, Project, Region
+from . import cleaner, detector, prefs, store, typesetter, usage
+from .models import Page, PageStatus, Project, Region
 from .translator import recognize_page, translate_regions
 
 log = logging.getLogger("pipeline")
@@ -78,7 +78,7 @@ def _render(project: Project, page: Page) -> None:
     path = clean if clean.exists() else store.page_path(project.id, page.file)
     img = store.read_image(path)
     out = store.final_path(project.id, page.index)
-    store.write_png(out, typesetter.render_page(img, page.regions))
+    store.write_png(out, typesetter.render_page(img, page.regions, project.target_lang))
 
 
 def _fail(project: Project, page: Page, exc: Exception) -> None:
@@ -88,7 +88,7 @@ def _fail(project: Project, page: Page, exc: Exception) -> None:
         store.save(project, changed_page_index=page.index)
 
 
-def _done(project: Project, page: Page, status: str) -> None:
+def _done(project: Project, page: Page, status: PageStatus) -> None:
     page.status = status
     page.error = None
     with store.project_lock(project.id):
@@ -96,8 +96,13 @@ def _done(project: Project, page: Page, status: str) -> None:
 
 
 async def _run(pid: str, pages: list[int] | None, force: bool) -> None:
+    usage.scope.set(f"project:{pid}")
     project = store.load(pid)
     with store.project_lock(pid):
+        # The language from the settings applies to every new translation. A
+        # partly translated project keeps its language unless it is redone.
+        if force or not any(p.status == "translated" for p in project.pages):
+            project.target_lang = prefs.target_lang()
         project.running = True
         store.save(project)
     failed: set[int] = set()
@@ -203,6 +208,11 @@ async def _run(pid: str, pages: list[int] | None, force: bool) -> None:
             _log(pid, f"Готово с ошибками: {len(failed)} стр. за {_ms(started_all)}", "warn")
         else:
             _log(pid, f"Все страницы готовы за {_ms(started_all)}")
+        spent = usage.by_scope(f"project:{pid}").get(f"project:{pid}")
+        if spent:
+            _log(pid, f"Расход проекта: {spent['tokens']:,} токенов, {spent['requests']} запросов, "
+                      f"с учётом множителя модели — {spent['cost']:,.0f}".replace(",", " "))
+            store.bus.publish(pid, {"type": "usage", "usage": spent})
     except asyncio.CancelledError:
         _log(pid, "Обработка остановлена", "warn")
         raise

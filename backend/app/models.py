@@ -65,7 +65,8 @@ class Chapter(BaseModel):
     # list keeps hashes and translated regions instead of images.
     mangadex_id: str | None = None
     number: str = ""
-    language: str = ""
+    language: str = ""  # language of the MangaDex scan we translate from
+    target_lang: str = ""  # language of the translation; empty = "ru" (older chapters)
     total_pages: int = 0
     status: Literal["new", "translating", "translated", "error"] = "new"
     error: str | None = None
@@ -81,4 +82,8 @@ class Title(BaseModel):
     created_at: float
     mangadex_id: str | None = None
     source_lang: str = "en"
+    # Shared by every chapter: terms translated the same way everywhere, and
+    # characters (with gender) learned in earlier chapters.
+    glossary: dict[str, str] = Field(default_factory=dict)
+    characters: list[Character] = Field(default_factory=list)
     chapters: list[Chapter] = Field(default_factory=list)

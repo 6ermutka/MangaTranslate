@@ -61,7 +61,9 @@ async def _get_json(path: str, params: list[tuple[str, str]] | None = None) -> d
         if wait > 0:
             await asyncio.sleep(wait)
         _last_call = time.monotonic()
-        resp = await client().get(settings.mangadex_api.rstrip("/") + path, params=params)
+        resp = await client().get(
+            settings.mangadex_api.rstrip("/") + path, params=tuple(params or ())
+        )
     if resp.status_code == 404:
         raise MangaDexError("MangaDex: не найдено (404)")
     if resp.status_code == 429:
@@ -142,7 +144,11 @@ async def title_info(manga_id: str) -> dict[str, Any]:
 async def chapter_list(
     manga_id: str, lang: str | None = None, include_external: bool = False
 ) -> list[dict[str, Any]]:
-    lang = lang or settings.mangadex_lang
+    """Chapters of a title. MangaDex reads includeExternalUrl=1 as "external
+    links only", so `include_external=True` returns just those, not both."""
+    # None: the default language from .env; "": every language.
+    if lang is None:
+        lang = settings.mangadex_lang
     # Hosted chapter pages first: an external-only feed cannot be translated,
     # but it must not look like "the title has no chapters" either.
     params: list[tuple[str, str]] = [
@@ -150,6 +156,7 @@ async def chapter_list(
         ("order[chapter]", "asc"),
         ("limit", "500"),
         ("includeExternalUrl", "1" if include_external else "0"),
+        ("includes[]", "scanlation_group"),
     ]
     if lang:
         params.append(("translatedLanguage[]", lang))
@@ -158,11 +165,16 @@ async def chapter_list(
     while True:
         data = await _get_json(
             f"/manga/{manga_id}/feed",
-            params + [("offset", str(offset))],
+            [*params, ("offset", str(offset))],
         )
         batch = data.get("data") or []
         for node in batch:
             attrs = node.get("attributes") or {}
+            groups = [
+                (rel.get("attributes") or {}).get("name", "")
+                for rel in node.get("relationships") or []
+                if rel.get("type") == "scanlation_group"
+            ]
             out.append(
                 {
                     "id": node.get("id"),
@@ -174,6 +186,7 @@ async def chapter_list(
                     "publish_at": attrs.get("publishAt") or "",
                     "external": bool(attrs.get("externalUrl")),
                     "external_url": attrs.get("externalUrl") or "",
+                    "group": ", ".join(g for g in groups if g),
                 }
             )
         total = int(data.get("total") or 0)

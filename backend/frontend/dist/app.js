@@ -45,6 +45,9 @@ const STAGE = { detect: 1, recognize: 2, clean: 3, translate: 4 };
 const MAX_LOG_LINES = 500;
 
 let run = null;          // active pipeline run
+let lastProject = null;  // { id, pages } of the last lab run, for the reader
+const labActions = document.getElementById('labActions');
+const labUsage = document.getElementById('labUsage');
 let currentTitle = null; // title shown in the detail view
 const chapterTimers = new Set(); // progress pollers alive in the title view
 
@@ -120,13 +123,13 @@ viewLab.addEventListener('drop', (e) => {
 async function processFiles(files) {
   const images = files.filter((f) => f.type.startsWith('image/'));
   if (!images.length) {
-    showNotice('Нужны изображения: PNG, JPG или WEBP');
+    showNotice(t('err.imagesOnly'));
     return;
   }
 
   resetPipeline();
   setStageStatus(0, 'done');
-  setStageMeta(0, `${images.length} стр.`);
+  setStageMeta(0, t('stage.pages', { n: images.length }));
 
   try {
     showOriginal(await readAsDataURL(images[0]));
@@ -134,13 +137,15 @@ async function processFiles(files) {
     const formData = new FormData();
     for (const f of images) formData.append('files', f);
     formData.append('title', '');
-    formData.append('source_lang', 'auto');
-    formData.append('target_lang', 'ru');
+    formData.append('source_lang', 'auto'); // target language comes from the settings
 
     const createRes = await fetch(`${API_BASE}/api/projects`, { method: 'POST', body: formData });
-    if (!createRes.ok) throw new Error(await errorText(createRes, 'Ошибка создания проекта'));
+    if (!createRes.ok) throw new Error(await errorText(createRes, t('err.createProject')));
     const project = await createRes.json();
 
+    lastProject = { id: project.id, pages: project.pages.length, title: project.title };
+    labActions.hidden = true;
+    labUsage.textContent = '';
     run = {
       projectId: project.id,
       totalPages: project.pages.length,
@@ -162,13 +167,13 @@ async function processFiles(files) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pages: null, force: false }),
     });
-    if (!runRes.ok) throw new Error(await errorText(runRes, 'Ошибка запуска перевода'));
+    if (!runRes.ok) throw new Error(await errorText(runRes, t('err.startRun')));
 
     run.started = true;
     setStageStatus(STAGE.detect, 'active');
   } catch (error) {
     console.error(error);
-    showNotice(error.message || 'Неизвестная ошибка');
+    showNotice(error.message || t('err.unknown'));
     finishRun(false);
   }
 }
@@ -177,7 +182,7 @@ function watchPipeline(projectId) {
   const es = new EventSource(`${API_BASE}/api/projects/${projectId}/events`);
   run.es = es;
   run.timer = setTimeout(() => {
-    showNotice('Превышено время ожидания — перевод продолжается в фоне');
+    showNotice(t('err.timeout'));
     finishRun(false);
   }, 20 * 60 * 1000);
 
@@ -195,19 +200,25 @@ function watchPipeline(projectId) {
       appendLog(data);
       return;
     }
+    if (data.type === 'usage' && data.usage) {
+      labUsage.textContent = t('usage.project', {
+        tokens: fmtTokens(data.usage.tokens), cost: fmtTokens(data.usage.cost),
+      });
+      return;
+    }
     if (data.type === 'page') handlePage(data.page);
     if (data.type === 'project' && data.project && data.project.running === false && run.started) {
       if (run.completed.size + run.failed.size >= run.totalPages) finishRun(true);
       else finishRun(false);
     }
     if (data.type === 'error') {
-      showNotice(data.message || 'Ошибка обработки');
+      showNotice(data.message || t('err.processing'));
     }
   });
 
   es.addEventListener('error', () => {
     if (es.readyState === EventSource.CLOSED) {
-      showNotice('Соединение потеряно');
+      showNotice(t('err.connection'));
       finishRun(false);
     }
   });
@@ -225,7 +236,7 @@ function handlePage(page) {
     const regions = page.regions || [];
     run.bubbles += regions.length;
     statBubbles.textContent = run.bubbles;
-    setStageMeta(STAGE.detect, `${regions.length} регионов`);
+    setStageMeta(STAGE.detect, t('stage.regions', { n: regions.length }));
   }
 
   if (status === 'recognized') {
@@ -236,28 +247,29 @@ function handlePage(page) {
     const chars = regions.reduce((sum, r) => sum + (r.source ? r.source.length : 0), 0);
     run.chars += chars;
     statChars.textContent = run.chars;
-    setStageMeta(STAGE.recognize, `${regions.filter((r) => r.source).length} фрагм.`);
+    setStageMeta(STAGE.recognize, t('stage.fragments', { n: regions.filter((r) => r.source).length }));
   }
 
   if (status === 'cleaned') {
     setStageStatus(STAGE.clean, 'done');
     setStageImage(STAGE.clean, `/api/projects/${run.projectId}/pages/${index}/clean`);
     setStageStatus(STAGE.translate, 'active');
-    setStageMeta(STAGE.clean, 'готово');
+    setStageMeta(STAGE.clean, t('stage.ready'));
   }
 
   if (status === 'translated') {
+    labActions.hidden = false;
     setStageStatus(STAGE.translate, 'done');
     setStageImage(STAGE.translate, `/api/projects/${run.projectId}/pages/${index}/translated?t=${Date.now()}`);
     statTime.textContent = ((Date.now() - run.startTime) / 1000).toFixed(1);
-    setStageMeta(STAGE.translate, 'готово');
+    setStageMeta(STAGE.translate, t('stage.ready'));
     run.completed.add(index);
     statPages.textContent = run.completed.size;
     checkFinished();
   }
 
   if (status === 'error') {
-    showNotice(`Страница ${index + 1}: ${page.error || 'ошибка обработки'}`);
+    showNotice(t('err.page', { n: index + 1, error: page.error || t('err.processing') }));
     run.failed.add(index);
     if (run.failed.size < run.totalPages) setStageStatus(STAGE.translate, 'active');
     checkFinished();
@@ -297,12 +309,14 @@ function resetPipeline() {
   statTime.textContent = '0.0';
   showNotice('');
   clearLogs();
+  labActions.hidden = true;
+  labUsage.textContent = '';
 }
 
 function showOriginal(src) {
   stage0Frame.querySelectorAll(':scope > img').forEach((img) => img.remove());
   const img = new Image();
-  img.alt = stage0Frame.dataset.alt || 'Исходная страница манги';
+  img.alt = t('stage.altOriginal');
   img.src = src;
   stage0Frame.prepend(img);
 }
@@ -326,22 +340,34 @@ function setStageImage(stageIndex, src) {
   const frame = document.querySelector(`[data-stage="${stageIndex}"] .pipeline__frame`);
   if (!frame) return;
   const img = new Image();
-  img.alt = frame.dataset.alt || 'Страница манги';
+  img.alt = t('stage.alt');
   img.src = src;
   frame.replaceChildren(img);
 }
 
+const toast = document.getElementById('toast');
+let toastTimer = null;
+
+// The notice line lives in the lab; on other screens messages go to a toast.
 function showNotice(text) {
-  if (!notice) return;
-  notice.textContent = text;
-  notice.hidden = !text;
+  if (!VIEWS.lab.hidden) {
+    notice.textContent = text;
+    notice.hidden = !text;
+    return;
+  }
+  clearTimeout(toastTimer);
+  toast.textContent = text;
+  toast.hidden = !text;
+  if (text) toastTimer = setTimeout(() => { toast.hidden = true; }, 6000);
 }
+
+toast.addEventListener('click', () => { toast.hidden = true; });
 
 function readAsDataURL(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (e) => resolve(e.target.result);
-    reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
+    reader.onerror = () => reject(new Error(t('err.readFile')));
     reader.readAsDataURL(file);
   });
 }
@@ -371,7 +397,7 @@ function appendLog(entry) {
   const time = document.createElement('span');
   time.className = 'logs__time';
   time.textContent = new Date((entry.ts || Date.now() / 1000) * 1000)
-    .toLocaleTimeString('ru-RU', { hour12: false });
+    .toLocaleTimeString(uiLang === 'en' ? 'en-GB' : 'ru-RU', { hour12: false });
 
   const text = document.createElement('span');
   text.textContent = entry.text || '';
@@ -386,6 +412,11 @@ function appendLog(entry) {
 
 logsClear.addEventListener('click', clearLogs);
 
+document.getElementById('labOpenReader').addEventListener('click', () => {
+  if (!lastProject) return;
+  openReaderWith(projectSource(lastProject.id), lastProject.pages, lastProject.title);
+});
+
 // ── Fullscreen viewer ─────────────────────────────────────────────────────
 
 document.querySelector('.pipeline__track').addEventListener('click', (e) => {
@@ -395,7 +426,7 @@ document.querySelector('.pipeline__track').addEventListener('click', (e) => {
 
 function openLightbox(src, alt) {
   lightboxImage.src = src;
-  lightboxImage.alt = alt || 'Страница манги';
+  lightboxImage.alt = alt || t('stage.alt');
   lightbox.hidden = false;
   document.body.classList.add('lightbox-open');
 }
@@ -417,12 +448,12 @@ document.addEventListener('keydown', (e) => {
 async function loadTitles() {
   try {
     const res = await fetch(`${API_BASE}/api/titles`);
-    if (!res.ok) throw new Error('Не удалось загрузить тайтлы');
+    if (!res.ok) throw new Error(t('err.loadTitles'));
     renderTitles(await res.json());
   } catch (err) {
     console.error(err);
     titleEmpty.hidden = false;
-    titleEmpty.textContent = 'Не удалось загрузить список тайтлов.';
+    titleEmpty.textContent = t('err.loadTitles');
   }
 }
 
@@ -430,18 +461,18 @@ function renderTitles(titles) {
   titleGrid.replaceChildren();
   titleEmpty.hidden = titles.length > 0;
 
-  for (const t of titles) {
+  for (const item of titles) {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'title-card';
-    card.addEventListener('click', () => openTitle(t.id));
+    card.addEventListener('click', () => openTitle(item.id));
 
     const cover = document.createElement('span');
     cover.className = 'title-card__cover';
-    if (t.cover) {
+    if (item.cover) {
       const img = new Image();
-      img.src = `${API_BASE}/api/titles/${t.id}/cover`;
-      img.alt = t.name;
+      img.src = `${API_BASE}/api/titles/${item.id}/cover`;
+      img.alt = item.name;
       img.loading = 'lazy';
       cover.append(img);
     }
@@ -451,11 +482,11 @@ function renderTitles(titles) {
 
     const name = document.createElement('span');
     name.className = 'title-card__name';
-    name.textContent = t.name;
+    name.textContent = item.name;
 
     const meta = document.createElement('span');
     meta.className = 'title-card__meta';
-    meta.textContent = [t.author, `${t.chapters} гл.`].filter(Boolean).join(' · ');
+    meta.textContent = [item.author, t('library.chapters', { n: item.chapters })].filter(Boolean).join(' · ');
 
     body.append(name, meta);
     card.append(cover, body);
@@ -466,7 +497,7 @@ function renderTitles(titles) {
 async function openTitle(id) {
   try {
     const res = await fetch(`${API_BASE}/api/titles/${id}`);
-    if (!res.ok) throw new Error('Тайтл не найден');
+    if (!res.ok) throw new Error(t('err.titleNotFound'));
     currentTitle = await res.json();
     renderTitle(currentTitle);
     showView('title');
@@ -504,6 +535,7 @@ function renderTitle(title) {
   const empty = document.getElementById('chapterEmpty');
   list.replaceChildren();
 
+  langBar.hidden = true;
   if (title.mangadex_id) {
     renderMangaDexChapters(title, list, empty);
   } else {
@@ -538,23 +570,23 @@ function renderLocalChapters(title, list, empty) {
         open.href = `${API_BASE}/api/projects/${ch.project_id}/pages/0/translated`;
         open.target = '_blank';
         open.rel = 'noopener';
-        open.textContent = 'Открыть';
+        open.textContent = t('chapter.open');
         actions.append(open);
       }
 
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'btn btn--ghost btn--small';
-      del.textContent = 'Удалить';
+      del.textContent = t('chapter.delete');
       del.addEventListener('click', async () => {
         if (!(await askConfirm({
-          title: 'Удалить главу?',
-          text: `Глава «${ch.name}» будет удалена из этой библиотеки.`,
+          title: t('chapter.confirmDelete'),
+          text: t('chapter.confirmDeleteText', { name: ch.name }),
         }))) return;
         del.disabled = true;
         try {
           const res = await fetch(`${API_BASE}/api/titles/${title.id}/chapters/${ch.id}`, { method: 'DELETE' });
-          if (!res.ok) throw new Error(await errorText(res, 'Не удалось удалить главу'));
+          if (!res.ok) throw new Error(await errorText(res, t('err.deleteChapter')));
           openTitle(title.id);
         } catch (err) {
           showNotice(err.message);
@@ -570,34 +602,83 @@ function renderLocalChapters(title, list, empty) {
 
 // ── MangaDex chapter list ─────────────────────────────────────────────────
 
-async function renderMangaDexChapters(title, list, empty) {
+const langBar = document.getElementById('langBar');
+const langChips = document.getElementById('langChips');
+let mdRequest = 0; // drops answers that arrive after the user picked another language
+
+async function renderMangaDexChapters(title, list, empty, { lang = null, refresh = false } = {}) {
+  const request = ++mdRequest;
+  list.replaceChildren();
   const loading = document.createElement('li');
   loading.className = 'chapter chapter--muted';
-  loading.textContent = 'Загружаю главы с MangaDex…';
+  loading.textContent = t('title.loading');
   list.append(loading);
   empty.hidden = true;
 
   try {
-    const res = await fetch(`${API_BASE}/api/titles/${title.id}/md-chapters`);
-    if (!res.ok) throw new Error(await errorText(res, 'MangaDex недоступен'));
-    const chapters = await res.json();
+    const params = new URLSearchParams();
+    if (lang) params.set('lang', lang);
+    if (refresh) params.set('refresh', '1');
+    const res = await fetch(`${API_BASE}/api/titles/${title.id}/md-chapters?${params}`);
+    if (!res.ok) throw new Error(await errorText(res, t('err.mangadex')));
+    const data = await res.json();
+    if (request !== mdRequest) return;
+
+    renderLangBar(title, data.languages, data.language);
+    const chapters = data.chapters;
     list.replaceChildren();
-    empty.hidden = chapters.length > 0;
-    const onlyExternal = chapters.length > 0 && chapters.every((ch) => ch.external);
-    empty.textContent = chapters.length
-      ? 'У этого тайтла на MangaDex есть только внешние ссылки (официальные издания) — перевести такие главы нельзя.'
-      : 'На MangaDex нет глав, доступных для перевода: у тайтла нет страниц на языке перевода. Попробуйте сменить MANGADEX_LANG в .env.';
-    if (onlyExternal) {
+    if (!chapters.length) {
       empty.hidden = false;
-      empty.textContent = 'У этого тайтла на MangaDex есть только внешние ссылки (официальные издания) — перевести такие главы нельзя.';
+      empty.textContent = t('title.noMdChapters');
+    } else if (chapters.every((ch) => ch.external)) {
+      empty.hidden = false;
+      empty.textContent = t('title.onlyExternal');
     }
     chapters.forEach((ch, i) => list.append(mdChapterRow(title, ch, i)));
   } catch (err) {
+    if (request !== mdRequest) return;
     list.replaceChildren();
     empty.hidden = false;
     empty.textContent = err.message;
   }
 }
+
+function renderLangBar(title, languages, active) {
+  langChips.replaceChildren();
+  langBar.hidden = !languages.length;
+  for (const lang of languages) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'langbar__chip';
+    chip.setAttribute('role', 'radio');
+    chip.setAttribute('aria-checked', lang.code === active ? 'true' : 'false');
+    chip.dataset.external = lang.chapters ? 'false' : 'true';
+
+    const name = document.createElement('span');
+    name.textContent = langName(lang.code);
+    const count = document.createElement('span');
+    count.className = 'langbar__count num';
+    count.textContent = lang.chapters ? String(lang.chapters) : t('title.externalCount');
+    chip.append(name, count);
+    chip.title = lang.code;
+
+    chip.addEventListener('click', () => {
+      if (lang.code === active) return;
+      stopChapterTimers();
+      renderMangaDexChapters(title, document.getElementById('chapterList'),
+        document.getElementById('chapterEmpty'), { lang: lang.code });
+    });
+    langChips.append(chip);
+  }
+  langBar.dataset.lang = active;
+}
+
+document.getElementById('langRefresh').addEventListener('click', () => {
+  if (!currentTitle || !currentTitle.mangadex_id) return;
+  stopChapterTimers();
+  renderMangaDexChapters(currentTitle, document.getElementById('chapterList'),
+    document.getElementById('chapterEmpty'), { lang: langBar.dataset.lang || null, refresh: true });
+});
 
 function mdChapterRow(title, ch, i) {
   const li = document.createElement('li');
@@ -609,7 +690,11 @@ function mdChapterRow(title, ch, i) {
 
   const name = document.createElement('span');
   name.className = 'chapter__name';
-  name.textContent = chapterLabel(ch);
+  const label = document.createElement('span');
+  label.textContent = chapterLabel(ch);
+  const sub = document.createElement('span');
+  sub.className = 'chapter__sub';
+  name.append(label, sub);
 
   const badge = document.createElement('span');
   badge.className = 'chapter__status';
@@ -624,35 +709,35 @@ function mdChapterRow(title, ch, i) {
   const stopBtn = document.createElement('button');
   stopBtn.type = 'button';
   stopBtn.className = 'btn btn--ghost btn--small';
-  stopBtn.textContent = 'Стоп';
+  stopBtn.textContent = t('chapter.stop');
   stopBtn.hidden = true;
 
   const readBtn = document.createElement('button');
   readBtn.type = 'button';
   readBtn.className = 'btn btn--ghost btn--small';
-  readBtn.textContent = 'Читать';
+  readBtn.textContent = t('chapter.read');
 
   const delBtn = document.createElement('button');
   delBtn.type = 'button';
   delBtn.className = 'btn btn--ghost btn--small btn--danger';
-  delBtn.textContent = 'Удалить';
+  delBtn.textContent = t('chapter.delete');
   delBtn.hidden = true;
 
   const pdfBtn = document.createElement('button');
   pdfBtn.type = 'button';
   pdfBtn.className = 'btn btn--ghost btn--small';
-  pdfBtn.textContent = 'Скачать PDF';
+  pdfBtn.textContent = t('chapter.pdf');
   pdfBtn.hidden = true;
 
   const openLink = document.createElement('a');
   openLink.className = 'btn btn--ghost btn--small';
-  openLink.textContent = 'Открыть';
+  openLink.textContent = t('chapter.open');
   openLink.target = '_blank';
   openLink.rel = 'noopener';
   openLink.hidden = true;
 
   const refs = {
-    title, ch, badge, translateBtn, stopBtn, readBtn, delBtn, pdfBtn, openLink,
+    title, ch, badge, sub, translateBtn, stopBtn, readBtn, delBtn, pdfBtn, openLink,
     timer: null, pdfTimer: null,
   };
   translateBtn.addEventListener('click', () => startChapter(refs));
@@ -671,13 +756,27 @@ function mdChapterRow(title, ch, i) {
 }
 
 function chapterLabel(ch) {
-  if (ch.number && ch.title) return `Глава ${ch.number} — ${ch.title}`;
-  if (ch.number) return `Глава ${ch.number}`;
-  return ch.title || 'Без номера';
+  if (ch.number && ch.title) return t('chapter.labelTitled', { n: ch.number, title: ch.title });
+  if (ch.number) return t('chapter.label', { n: ch.number });
+  return ch.title || t('chapter.noNumber');
 }
 
 function paintChapterRow(refs) {
-  const { ch, badge, translateBtn, stopBtn, readBtn, delBtn, pdfBtn, openLink } = refs;
+  const { ch, badge, sub, translateBtn, stopBtn, readBtn, delBtn, pdfBtn, openLink } = refs;
+  const details = [];
+  const released = fmtDate(ch.publish_at);
+  if (released) details.push(t('chapter.published', { date: released }));
+  if (ch.group) details.push(t('chapter.group', { group: ch.group }));
+  if (ch.local_id && ch.target_lang && (ch.translated_pages || ch.status === 'translating')) {
+    details.push(t('chapter.translatedTo', { lang: langName(ch.target_lang) }));
+  }
+  if (ch.usage && ch.usage.tokens) {
+    details.push(t('usage.chapter', { tokens: fmtTokens(ch.usage.tokens), cost: fmtTokens(ch.usage.cost) }));
+  } else if (ch.estimate && ch.status !== 'translated' && !ch.external) {
+    details.push(t('usage.estimate', { tokens: fmtTokens(ch.estimate.tokens), cost: fmtTokens(ch.estimate.cost) }));
+  }
+  sub.textContent = details.join(' · ');
+  sub.hidden = !details.length;
   const done = ch.translated_pages || 0;
   const total = ch.total_pages || ch.pages || 0;
   const busy = ch.status === 'translating';
@@ -686,7 +785,7 @@ function paintChapterRow(refs) {
   // downloaded, so it gets an "open" link instead of translation controls.
   if (ch.external) {
     badge.dataset.state = 'new';
-    badge.textContent = 'внешняя ссылка';
+    badge.textContent = t('chapter.external');
     badge.title = ch.external_url || '';
     translateBtn.hidden = true;
     stopBtn.hidden = true;
@@ -708,27 +807,27 @@ function paintChapterRow(refs) {
 
   if (busy) {
     badge.dataset.state = 'busy';
-    badge.textContent = `перевод ${done}/${total || '…'}`;
+    badge.textContent = t('chapter.progress', { done, total: total || '…' });
     translateBtn.textContent = `${done}/${total || '…'}`;
     translateBtn.disabled = true;
     readBtn.disabled = done === 0 || !ch.local_id;
   } else if (ch.status === 'translated') {
     badge.dataset.state = 'done';
-    badge.textContent = 'переведена';
-    translateBtn.textContent = 'Обновить';
+    badge.textContent = t('chapter.translated');
+    translateBtn.textContent = t('chapter.redo');
     translateBtn.disabled = false;
     readBtn.disabled = !ch.local_id;
   } else if (ch.status === 'error') {
     badge.dataset.state = 'error';
-    badge.textContent = 'ошибка';
+    badge.textContent = t('chapter.error');
     badge.title = ch.error || '';
-    translateBtn.textContent = 'Повторить';
+    translateBtn.textContent = t('chapter.retry');
     translateBtn.disabled = false;
     readBtn.disabled = done === 0 || !ch.local_id;
   } else {
     badge.dataset.state = 'new';
-    badge.textContent = done > 0 ? `перевод ${done}/${total || '…'}` : 'не переведена';
-    translateBtn.textContent = done > 0 ? 'Продолжить' : 'Перевести';
+    badge.textContent = done > 0 ? t('chapter.progress', { done, total: total || '…' }) : t('chapter.new');
+    translateBtn.textContent = done > 0 ? t('chapter.continue') : t('chapter.translate');
     translateBtn.disabled = false;
     readBtn.disabled = done === 0 || !ch.local_id;
   }
@@ -736,22 +835,31 @@ function paintChapterRow(refs) {
 
 async function startChapter(refs) {
   const { title, ch, translateBtn } = refs;
+  const target = appSettings?.prefs.target_lang;
+  const otherLang = ch.local_id && ch.target_lang && target && ch.target_lang !== target
+    && (ch.translated_pages || 0) > 0;
+  if (otherLang && !(await askConfirm({
+    title: t('chapter.redoOtherLangTitle'),
+    text: t('chapter.redoOtherLang', { from: langName(ch.target_lang), to: langName(target) }),
+    okText: t('chapter.redoOk'),
+  }))) return;
   translateBtn.disabled = true;
-  const name = ch.number ? `Глава ${ch.number}` : '';
-  const force = ch.status === 'translated';
+  const name = ch.number ? t('chapter.label', { n: ch.number }) : '';
+  const force = ch.status === 'translated' || otherLang;
   const res = await fetch(`${API_BASE}/api/titles/${title.id}/md-chapters/${ch.id}/translate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, number: ch.number || '', language: ch.language || '', force }),
   });
   if (!res.ok) {
-    showNotice(await errorText(res, 'Не удалось запустить перевод'));
+    showNotice(await errorText(res, t('err.startChapter')));
     translateBtn.disabled = false;
     return;
   }
   const data = await res.json();
   ch.local_id = data.chapter_id;
   ch.status = 'translating';
+  if (force || !ch.translated_pages) ch.target_lang = target || ch.target_lang;
   paintChapterRow(refs);
   pollChapter(refs);
 }
@@ -771,21 +879,21 @@ async function deleteChapter(refs) {
   const { title, ch } = refs;
   // A MangaDex chapter has no local id until it is translated; nothing to delete then.
   if (!ch.local_id) {
-    showNotice('У этой главы нет сохранённого перевода — удалять нечего.');
+    showNotice(t('chapter.nothingToDelete'));
     return;
   }
   if (!(await askConfirm({
-    title: 'Удалить перевод?',
-    text: `«${chapterLabel(ch)}» исчезнет из библиотеки, переведённые данные главы будут потеряны. Саму главу на MangaDex это не трогает.`,
+    title: t('chapter.confirmDeleteTr'),
+    text: t('chapter.confirmDeleteTrText', { name: chapterLabel(ch) }),
   }))) return;
   try {
     const res = await fetch(`${API_BASE}/api/titles/${title.id}/chapters/${ch.local_id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error(await errorText(res, 'Не удалось удалить главу'));
+    if (!res.ok) throw new Error(await errorText(res, t('err.deleteChapter')));
     ch.local_id = null;
     ch.status = 'new';
     ch.translated_pages = 0;
     paintChapterRow(refs);
-    showNotice(`Перевод «${chapterLabel(ch)}» удалён.`);
+    showNotice(t('chapter.deleted', { name: chapterLabel(ch) }));
   } catch (err) {
     showNotice(err.message);
   }
@@ -797,10 +905,10 @@ async function downloadPdf(refs) {
   const { title, ch, pdfBtn } = refs;
   if (!ch.local_id || refs.pdfTimer) return;
   pdfBtn.disabled = true;
-  pdfBtn.textContent = 'Готовлю PDF…';
+  pdfBtn.textContent = t('chapter.pdfBuilding');
   try {
     const res = await fetch(`${API_BASE}/api/titles/${title.id}/chapters/${ch.local_id}/pdf`, { method: 'POST' });
-    if (!res.ok) throw new Error(await errorText(res, 'Не удалось создать PDF'));
+    if (!res.ok) throw new Error(await errorText(res, t('err.pdf')));
     const { job_id: jobId } = await res.json();
     refs.pdfTimer = setInterval(async () => {
       try {
@@ -808,25 +916,25 @@ async function downloadPdf(refs) {
         if (!r.ok) return;
         const job = await r.json();
         if (job.status === 'building') {
-          pdfBtn.textContent = `PDF ${job.done}/${job.total || '…'}`;
+          pdfBtn.textContent = t('chapter.pdfProgress', { done: job.done, total: job.total || '…' });
           return;
         }
         clearInterval(refs.pdfTimer);
         refs.pdfTimer = null;
         pdfBtn.disabled = false;
         if (job.status === 'error') {
-          pdfBtn.textContent = 'Скачать PDF';
-          showNotice(job.error || 'Не удалось создать PDF');
+          pdfBtn.textContent = t('chapter.pdf');
+          showNotice(job.error || t('err.pdf'));
           return;
         }
-        pdfBtn.textContent = 'Скачать PDF';
+        pdfBtn.textContent = t('chapter.pdf');
         const link = document.createElement('a');
         link.href = `${API_BASE}/api/titles/${title.id}/chapters/${ch.local_id}/pdf/${jobId}/file`;
         link.download = job.filename || 'chapter.pdf';
         document.body.append(link);
         link.click();
         link.remove();
-        showNotice('PDF готов — файл доступен 5 минут, затем удаляется.', 'info');
+        showNotice(t('chapter.pdfReady'));
       } catch (err) {
         /* transient network error: keep polling */
       }
@@ -834,7 +942,7 @@ async function downloadPdf(refs) {
     chapterTimers.add(refs.pdfTimer);
   } catch (err) {
     pdfBtn.disabled = false;
-    pdfBtn.textContent = 'Скачать PDF';
+    pdfBtn.textContent = t('chapter.pdf');
     showNotice(err.message);
   }
 }
@@ -855,7 +963,7 @@ function pollChapter(refs) {
       paintChapterRow(refs);
       if (p.status !== 'translating') {
         stopPoll(refs);
-        if (p.status === 'error') showNotice(`Глава ${ch.number}: ${p.error || 'ошибка перевода'}`);
+        if (p.status === 'error') showNotice(t('err.chapter', { n: ch.number, error: p.error || t('err.translation') }));
       }
     } catch (err) {
       /* transient network error: keep polling */
@@ -873,37 +981,164 @@ function stopPoll(refs) {
 }
 
 // ── Reader ────────────────────────────────────────────────────────────────
+//
+// One reader for chapters and lab projects. A "source" knows the URLs; the
+// reader adds paging or a webtoon strip, zoom, the original for comparison,
+// and editing of a bubble's translation.
 
 let readerState = null;
 const ZOOM_MAX = 6;
 const ZOOM_STEP = 1.25;
+const readerPage = document.getElementById('readerPage');
+const readerBoxes = document.getElementById('readerBoxes');
+const readerBadge = document.getElementById('readerBadge');
+const readerStrip = document.getElementById('readerStrip');
+const readerModeBtn = document.getElementById('readerMode');
+const readerCompareBtn = document.getElementById('readerCompare');
+const readerEditBtn = document.getElementById('readerEdit');
+const regionEditor = document.getElementById('regionEditor');
+const editorSource = document.getElementById('editorSource');
+const editorText = document.getElementById('editorText');
+const editorError = document.getElementById('editorError');
+const editorSave = document.getElementById('editorSave');
+
+function chapterSource(titleId, chapterId) {
+  const base = `${API_BASE}/api/titles/${titleId}/chapters/${chapterId}/pages`;
+  return {
+    key: `chapter:${chapterId}`,
+    page: (i, variant) => `${base}/${i}/${variant}`,
+    regions: (i) => `${base}/${i}/regions`,
+    region: (i, rid) => `${base}/${i}/regions/${rid}`,
+  };
+}
+
+function projectSource(projectId) {
+  const base = `${API_BASE}/api/projects/${projectId}/pages`;
+  return {
+    key: `project:${projectId}`,
+    page: (i, variant) => `${base}/${i}/${variant}`,
+    regions: (i) => `${base}/${i}/regions`,
+    region: (i, rid) => `${base}/${i}/regions/${rid}`,
+  };
+}
+
+function savedReaderMode() {
+  try { return localStorage.getItem('reader_mode') === 'webtoon' ? 'webtoon' : 'paged'; } catch { return 'paged'; }
+}
 
 function openReader(titleId, ch) {
   if (!ch.local_id) return;
   const total = ch.total_pages || ch.pages || 0;
   if (!total) return;
-  readerState = { titleId, chapterId: ch.local_id, index: 0, total, label: chapterLabel(ch), zoom: 1 };
+  openReaderWith(chapterSource(titleId, ch.local_id), total, chapterLabel(ch));
+}
+
+function openReaderWith(source, total, label, index = 0) {
+  readerState = {
+    source, total, label, index, zoom: 1,
+    mode: savedReaderMode(), compare: false, edit: false,
+    regions: null, version: Date.now(), // version busts the cache after an edit
+  };
   reader.hidden = false;
-  readerTitle.textContent = readerState.label;
+  readerTitle.textContent = label;
   document.body.classList.add('reader-open');
-  showReaderPage();
+  renderReaderMode();
+}
+
+function pageSrc(i) {
+  const s = readerState;
+  return `${s.source.page(i, s.compare ? 'original' : 'translated')}?v=${s.version}`;
+}
+
+function renderReaderMode() {
+  const s = readerState;
+  const webtoon = s.mode === 'webtoon';
+  readerModeBtn.setAttribute('aria-pressed', webtoon ? 'true' : 'false');
+  readerEditBtn.disabled = webtoon;
+  readerEditBtn.title = webtoon ? t('reader.editPaged') : t('reader.editHint');
+  if (webtoon && s.edit) setEdit(false);
+  readerPage.hidden = webtoon;
+  readerStrip.hidden = !webtoon;
+  readerPrev.hidden = webtoon;
+  readerNext.hidden = webtoon;
+  if (webtoon) buildStrip();
+  else {
+    readerStrip.replaceChildren();
+    showReaderPage();
+  }
 }
 
 function showReaderPage() {
   if (!readerState) return;
-  const { titleId, chapterId, index } = readerState;
+  const { index } = readerState;
   readerViewport.scrollTop = 0;
   readerViewport.scrollLeft = 0;
-  readerImage.src = `${API_BASE}/api/titles/${titleId}/chapters/${chapterId}/pages/${index}/translated?t=${Date.now()}`;
-  readerImage.alt = `Страница ${index + 1}`;
+  closeEditor();
+  readerState.regions = null;
+  readerImage.src = pageSrc(index);
+  readerImage.alt = t('reader.page', { n: index + 1 });
   readerCount.textContent = `${index + 1} / ${readerState.total}`;
   readerPrev.disabled = index === 0;
   readerNext.disabled = index >= readerState.total - 1;
+  readerBadge.hidden = !readerState.compare;
   applyReaderZoom();
+  if (readerState.edit) loadRegions();
 }
+
+// ── Webtoon strip ──
+
+let stripObserver = null;
+
+function buildStrip() {
+  const s = readerState;
+  stripObserver?.disconnect();
+  readerStrip.replaceChildren();
+  stripObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting && readerState) {
+        readerState.index = Number(entry.target.dataset.index);
+        readerCount.textContent = `${readerState.index + 1} / ${readerState.total}`;
+      }
+    }
+  }, { root: readerViewport, rootMargin: '-45% 0px -45% 0px' });
+  for (let i = 0; i < s.total; i++) {
+    const img = new Image();
+    img.className = 'reader__strip-image';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = t('reader.page', { n: i + 1 });
+    img.dataset.index = String(i);
+    img.src = pageSrc(i);
+    readerStrip.append(img);
+    stripObserver.observe(img);
+  }
+  applyReaderZoom();
+  // Keep the page the reader was on.
+  const current = readerStrip.children[s.index];
+  if (current) requestAnimationFrame(() => current.scrollIntoView({ block: 'start' }));
+  readerCount.textContent = `${s.index + 1} / ${s.total}`;
+}
+
+function refreshStripSources() {
+  readerStrip.querySelectorAll('img').forEach((img) => { img.src = pageSrc(Number(img.dataset.index)); });
+}
+
+// ── Zoom ──
 
 function applyReaderZoom() {
   if (!readerState) return;
+  const zoom = readerState.zoom;
+  readerZoomPct.textContent = `${Math.round(zoom * 100)}%`;
+  readerZoomOut.disabled = zoom <= 1.001;
+  readerZoomIn.disabled = zoom >= ZOOM_MAX - 0.001;
+  readerViewport.classList.toggle('is-zoomed', zoom > 1.001);
+
+  if (readerState.mode === 'webtoon') {
+    // A strip fills a comfortable column; zoom widens it.
+    const base = Math.min(readerViewport.clientWidth - 32, 820);
+    readerStrip.style.width = `${Math.round(base * zoom)}px`;
+    return;
+  }
   const nw = readerImage.naturalWidth;
   const nh = readerImage.naturalHeight;
   if (!nw || !nh) return;
@@ -911,22 +1146,18 @@ function applyReaderZoom() {
   const vw = readerViewport.clientWidth - 32;
   const vh = readerViewport.clientHeight - 32;
   const fit = Math.min(vw / nw, vh / nh);
-  const scale = Math.max(0.01, fit * readerState.zoom);
+  const scale = Math.max(0.01, fit * zoom);
   readerImage.style.maxWidth = 'none';
   readerImage.style.maxHeight = 'none';
   readerImage.style.width = `${Math.round(nw * scale)}px`;
   readerImage.style.height = 'auto';
-  readerZoomPct.textContent = `${Math.round(readerState.zoom * 100)}%`;
-  readerZoomOut.disabled = readerState.zoom <= 1.001;
-  readerZoomIn.disabled = readerState.zoom >= ZOOM_MAX - 0.001;
-  readerViewport.classList.toggle('is-zoomed', readerState.zoom > 1.001);
 }
 
 function setReaderZoom(next) {
   if (!readerState) return;
   const zoom = Math.min(ZOOM_MAX, Math.max(1, next));
   if (Math.abs(zoom - readerState.zoom) < 0.001) return;
-  // Keep the point in the middle of the viewport under the cursor area.
+  // Keep the point in the middle of the viewport where it was.
   const cx = (readerViewport.scrollLeft + readerViewport.clientWidth / 2) / Math.max(1, readerViewport.scrollWidth);
   const cy = (readerViewport.scrollTop + readerViewport.clientHeight / 2) / Math.max(1, readerViewport.scrollHeight);
   readerState.zoom = zoom;
@@ -938,13 +1169,17 @@ function setReaderZoom(next) {
 function closeReader() {
   reader.hidden = true;
   readerImage.removeAttribute('src');
+  stripObserver?.disconnect();
+  readerStrip.replaceChildren();
+  closeEditor();
+  readerBoxes.hidden = true;
   readerState = null;
   document.body.classList.remove('reader-open');
 }
 
 readerImage.addEventListener('load', applyReaderZoom);
 readerImage.addEventListener('dblclick', () => {
-  if (readerState) setReaderZoom(readerState.zoom > 1.001 ? 1 : 2.5);
+  if (readerState && !readerState.edit) setReaderZoom(readerState.zoom > 1.001 ? 1 : 2.5);
 });
 
 readerZoomIn.addEventListener('click', () => readerState && setReaderZoom(readerState.zoom * ZOOM_STEP));
@@ -958,10 +1193,10 @@ readerViewport.addEventListener('wheel', (e) => {
   setReaderZoom(readerState.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
 }, { passive: false });
 
-// Drag to pan while zoomed.
+// Drag to pan while zoomed (not while editing: clicks pick bubbles then).
 let panDrag = null;
 readerViewport.addEventListener('pointerdown', (e) => {
-  if (!readerState || readerState.zoom <= 1.001 || e.button !== 0) return;
+  if (!readerState || readerState.edit || readerState.zoom <= 1.001 || e.button !== 0) return;
   panDrag = { x: e.clientX, y: e.clientY, left: readerViewport.scrollLeft, top: readerViewport.scrollTop };
   readerViewport.setPointerCapture(e.pointerId);
   readerViewport.classList.add('is-panning');
@@ -984,40 +1219,217 @@ window.addEventListener('resize', () => {
   if (!reader.hidden) applyReaderZoom();
 });
 
-readerPrev.addEventListener('click', () => {
-  if (readerState && readerState.index > 0) {
-    readerState.index -= 1;
-    showReaderPage();
-  }
-});
+function goToPage(index) {
+  if (!readerState || index < 0 || index >= readerState.total) return;
+  readerState.index = index;
+  if (readerState.mode === 'webtoon') readerStrip.children[index]?.scrollIntoView({ block: 'start' });
+  else showReaderPage();
+}
 
-readerNext.addEventListener('click', () => {
-  if (readerState && readerState.index < readerState.total - 1) {
-    readerState.index += 1;
-    showReaderPage();
-  }
-});
-
+readerPrev.addEventListener('click', () => readerState && goToPage(readerState.index - 1));
+readerNext.addEventListener('click', () => readerState && goToPage(readerState.index + 1));
 document.getElementById('readerClose').addEventListener('click', closeReader);
 
-document.addEventListener('keydown', (e) => {
-  if (!reader.hidden) {
-    if (e.key === 'Escape') closeReader();
-    if (e.key === 'ArrowLeft') readerPrev.click();
-    if (e.key === 'ArrowRight') readerNext.click();
-    if (e.key === '+' || e.key === '=') {
-      e.preventDefault();
-      if (readerState) setReaderZoom(readerState.zoom * ZOOM_STEP);
-    }
-    if (e.key === '-' || e.key === '_') {
-      e.preventDefault();
-      if (readerState) setReaderZoom(readerState.zoom / ZOOM_STEP);
-    }
-    if (e.key === '0') {
-      e.preventDefault();
-      if (readerState) setReaderZoom(1);
-    }
+// ── Modes: webtoon strip, original for comparison ──
+
+function toggleMode() {
+  if (!readerState) return;
+  readerState.mode = readerState.mode === 'webtoon' ? 'paged' : 'webtoon';
+  readerState.zoom = 1;
+  try { localStorage.setItem('reader_mode', readerState.mode); } catch { /* ignore */ }
+  renderReaderMode();
+}
+
+function setCompare(on) {
+  if (!readerState || readerState.compare === on) return;
+  readerState.compare = on;
+  readerCompareBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  if (readerState.mode === 'webtoon') {
+    refreshStripSources();
+  } else {
+    readerImage.src = pageSrc(readerState.index);
+    readerBadge.hidden = !on;
   }
+}
+
+readerModeBtn.addEventListener('click', toggleMode);
+readerCompareBtn.addEventListener('click', () => readerState && setCompare(!readerState.compare));
+
+// ── Editing a bubble ──
+
+function setEdit(on) {
+  if (!readerState) return;
+  readerState.edit = on;
+  readerEditBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  readerViewport.classList.toggle('is-editing', on);
+  if (on) {
+    setReaderZoom(1);
+    loadRegions();
+  } else {
+    readerBoxes.hidden = true;
+    closeEditor();
+  }
+}
+
+readerEditBtn.addEventListener('click', () => {
+  if (!readerState) return;
+  if (readerState.mode === 'webtoon') return;
+  setEdit(!readerState.edit);
+});
+
+async function loadRegions() {
+  const s = readerState;
+  const index = s.index;
+  readerBoxes.replaceChildren();
+  readerBoxes.hidden = true;
+  try {
+    const res = await fetch(s.source.regions(index));
+    if (!res.ok) throw new Error(await errorText(res, t('err.editor')));
+    const data = await res.json();
+    if (readerState !== s || s.index !== index || !s.edit) return;
+    s.regions = data;
+    drawBoxes();
+  } catch (err) {
+    showReaderNotice(err.message);
+  }
+}
+
+function drawBoxes() {
+  const s = readerState;
+  const data = s.regions;
+  readerBoxes.replaceChildren();
+  const w = data.width || readerImage.naturalWidth;
+  const h = data.height || readerImage.naturalHeight;
+  const editable = data.regions.filter((r) => (r.source || r.translation));
+  if (!w || !h || !editable.length) {
+    showReaderNotice(t('editor.noRegions'));
+    return;
+  }
+  for (const r of editable) {
+    const [x1, y1, x2, y2] = r.bubble || r.box;
+    const box = document.createElement('button');
+    box.type = 'button';
+    box.className = 'reader__box';
+    box.style.left = `${(x1 / w) * 100}%`;
+    box.style.top = `${(y1 / h) * 100}%`;
+    box.style.width = `${((x2 - x1) / w) * 100}%`;
+    box.style.height = `${((y2 - y1) / h) * 100}%`;
+    box.title = r.translation || r.source;
+    box.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openEditor(r, box);
+    });
+    readerBoxes.append(box);
+  }
+  readerBoxes.hidden = false;
+}
+
+let editing = null; // { region, box }
+
+function openEditor(region, box) {
+  readerBoxes.querySelectorAll('.is-active').forEach((el) => el.classList.remove('is-active'));
+  box.classList.add('is-active');
+  editing = { region, box };
+  editorSource.value = region.source || '';
+  editorText.value = region.translation || '';
+  editorError.hidden = true;
+  regionEditor.hidden = false;
+  editorText.focus();
+  editorText.select();
+}
+
+function closeEditor() {
+  editing = null;
+  regionEditor.hidden = true;
+  readerBoxes.querySelectorAll('.is-active').forEach((el) => el.classList.remove('is-active'));
+}
+
+document.getElementById('editorClose').addEventListener('click', closeEditor);
+
+regionEditor.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!editing || !readerState) return;
+  const { region } = editing;
+  const s = readerState;
+  editorSave.disabled = true;
+  try {
+    const res = await fetch(s.source.region(s.index, region.id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ translation: editorText.value }),
+    });
+    if (!res.ok) throw new Error(await errorText(res, t('err.editor')));
+    const saved = await res.json();
+    region.translation = saved.translation;
+    editing.box.title = saved.translation;
+    closeEditor();
+    s.version = Date.now();
+    if (s.compare) setCompare(false);
+    readerImage.src = pageSrc(s.index); // the page is redrawn with the new text
+    showReaderNotice(t('editor.saved'));
+  } catch (err) {
+    editorError.hidden = false;
+    editorError.textContent = err.message;
+  } finally {
+    editorSave.disabled = false;
+  }
+});
+
+editorText.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    regionEditor.requestSubmit();
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    closeEditor();
+  }
+});
+
+// The toast sits above the reader, so it doubles as the reader's notice line.
+function showReaderNotice(text) {
+  clearTimeout(toastTimer);
+  toast.textContent = text;
+  toast.hidden = !text;
+  if (text) toastTimer = setTimeout(() => { toast.hidden = true; }, 3000);
+}
+
+// ── Keyboard ──
+
+document.addEventListener('keydown', (e) => {
+  if (reader.hidden || !readerState) return;
+  const typing = e.target.closest?.('textarea, input');
+  if (typing) return;
+  if (e.key === 'Escape') {
+    if (editing) closeEditor();
+    else if (readerState.edit) setEdit(false);
+    else closeReader();
+    return;
+  }
+  if (e.key === 'ArrowLeft') readerPrev.click();
+  if (e.key === 'ArrowRight') readerNext.click();
+  if (e.key === '+' || e.key === '=') {
+    e.preventDefault();
+    setReaderZoom(readerState.zoom * ZOOM_STEP);
+  }
+  if (e.key === '-' || e.key === '_') {
+    e.preventDefault();
+    setReaderZoom(readerState.zoom / ZOOM_STEP);
+  }
+  if (e.key === '0') {
+    e.preventDefault();
+    setReaderZoom(1);
+  }
+  const key = e.key.toLowerCase();
+  if ((key === 'o' || key === 'щ') && !e.repeat) setCompare(true); // hold to peek at the original
+  if ((key === 'w' || key === 'ц') && !e.repeat) toggleMode();
+  if ((key === 'e' || key === 'у') && !e.repeat && readerState.mode === 'paged') setEdit(!readerState.edit);
+});
+
+document.addEventListener('keyup', (e) => {
+  const key = e.key.toLowerCase();
+  if (!reader.hidden && readerState && (key === 'o' || key === 'щ')) setCompare(false);
 });
 
 document.getElementById('backToLibrary').addEventListener('click', () => showView('library'));
@@ -1025,13 +1437,13 @@ document.getElementById('deleteTitleBtn').addEventListener('click', async (e) =>
   if (!currentTitle) return;
   const btn = e.currentTarget;
   if (!(await askConfirm({
-    title: 'Удалить тайтл?',
-    text: `«${currentTitle.name}» и все его главы будут удалены из библиотеки. Действие необратимо.`,
+    title: t('title.confirmDelete'),
+    text: t('title.confirmDeleteText', { name: currentTitle.name }),
   }))) return;
   btn.disabled = true;
   try {
     const res = await fetch(`${API_BASE}/api/titles/${currentTitle.id}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error(await errorText(res, 'Не удалось удалить тайтл'));
+    if (!res.ok) throw new Error(await errorText(res, t('err.deleteTitle')));
     currentTitle = null;
     showView('library');
   } catch (err) {
@@ -1050,10 +1462,13 @@ const confirmOkEl = document.getElementById('confirmOk');
 const confirmCancelEl = document.getElementById('confirmCancel');
 let confirmResolve = null;
 
-function askConfirm({ title, text, okText = 'Удалить' }) {
+function askConfirm({ title, text, okText = null }) {
   confirmTitleEl.textContent = title;
   confirmTextEl.textContent = text;
-  confirmOkEl.textContent = okText;
+  confirmOkEl.textContent = okText || t('common.delete');
+  // Deleting is red; any other confirmation is the regular accent button.
+  confirmOkEl.classList.toggle('btn--danger', !okText);
+  confirmOkEl.classList.toggle('btn--accent', !!okText);
   if (confirmDialog.open) confirmDialog.close();
   confirmDialog.returnValue = '';
   confirmDialog.showModal();
@@ -1097,14 +1512,14 @@ importForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const url = new FormData(importForm).get('url');
   importDialog.close();
-  showNotice('Импортирую тайтл с MangaDex…');
+  showNotice(t('import.progress'));
   try {
     const res = await fetch(`${API_BASE}/api/titles/import`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url }),
     });
-    if (!res.ok) throw new Error(await errorText(res, 'Не удалось импортировать тайтл'));
+    if (!res.ok) throw new Error(await errorText(res, t('err.import')));
     const title = await res.json();
     showNotice('');
     await loadTitles();
@@ -1119,7 +1534,7 @@ titleForm.addEventListener('submit', async (e) => {
   const formData = new FormData(titleForm);
   const res = await fetch(`${API_BASE}/api/titles`, { method: 'POST', body: formData });
   if (!res.ok) {
-    showNotice(await errorText(res, 'Не удалось создать тайтл'));
+    showNotice(await errorText(res, t('err.createTitle')));
     return;
   }
   titleDialog.close();
@@ -1137,7 +1552,7 @@ async function fillProjectOptions() {
   chapterProject.replaceChildren();
   const none = document.createElement('option');
   none.value = '';
-  none.textContent = '— без проекта —';
+  none.textContent = t('chapterForm.noProject');
   chapterProject.append(none);
   try {
     const res = await fetch(`${API_BASE}/api/projects`);
@@ -1145,7 +1560,7 @@ async function fillProjectOptions() {
     for (const p of projects) {
       const opt = document.createElement('option');
       opt.value = p.id;
-      opt.textContent = `${p.title} · ${p.pages} стр.`;
+      opt.textContent = t('chapterForm.pages', { title: p.title, n: p.pages });
       chapterProject.append(opt);
     }
   } catch (err) {
@@ -1163,13 +1578,445 @@ chapterForm.addEventListener('submit', async (e) => {
     body: JSON.stringify({ name: fd.get('name') || '', project_id: fd.get('project_id') || null }),
   });
   if (!res.ok) {
-    showNotice(await errorText(res, 'Не удалось добавить главу'));
+    showNotice(await errorText(res, t('err.addChapter')));
     return;
   }
   chapterDialog.close();
   openTitle(currentTitle.id);
 });
 
+// ── Glossary and characters of a title ───────────────────────────────────
+
+const memoryDialog = document.getElementById('memoryDialog');
+const memoryForm = document.getElementById('memoryForm');
+const glossaryText = document.getElementById('glossaryText');
+const peopleList = document.getElementById('peopleList');
+const memoryError = document.getElementById('memoryError');
+const GENDERS = ['unknown', 'female', 'male', 'neutral'];
+
+function personRow(person = { name: '', gender: 'unknown', notes: '' }) {
+  const row = document.createElement('div');
+  row.className = 'person';
+
+  const name = document.createElement('input');
+  name.type = 'text';
+  name.className = 'person__name';
+  name.maxLength = 100;
+  name.placeholder = t('memory.name');
+  name.value = person.name;
+
+  const gender = document.createElement('select');
+  gender.className = 'person__gender';
+  for (const g of GENDERS) {
+    const opt = document.createElement('option');
+    opt.value = g;
+    opt.textContent = t(`gender.${g}`);
+    opt.selected = g === person.gender;
+    gender.append(opt);
+  }
+
+  const notes = document.createElement('input');
+  notes.type = 'text';
+  notes.className = 'person__notes';
+  notes.maxLength = 300;
+  notes.placeholder = t('memory.notes');
+  notes.value = person.notes || '';
+
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'person__remove';
+  remove.textContent = '×';
+  remove.title = t('memory.remove');
+  remove.setAttribute('aria-label', t('memory.remove'));
+  remove.addEventListener('click', () => {
+    row.remove();
+    paintPeopleEmpty();
+  });
+
+  row.append(name, gender, notes, remove);
+  return row;
+}
+
+function paintPeopleEmpty() {
+  const hint = peopleList.querySelector('.people__empty');
+  const hasRows = peopleList.querySelector('.person');
+  if (!hasRows && !hint) {
+    const empty = document.createElement('p');
+    empty.className = 'people__empty field__hint';
+    empty.textContent = t('memory.empty');
+    peopleList.append(empty);
+  } else if (hasRows && hint) {
+    hint.remove();
+  }
+}
+
+function parseGlossary(text) {
+  const out = {};
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const at = line.search(/\s*(=|→|->)\s*/);
+    if (at <= 0) throw new Error(t('memory.badLine', { n: i + 1 }));
+    const [, sep] = line.slice(at).match(/^\s*(=|→|->)\s*/);
+    const source = line.slice(0, at).trim();
+    const target = line.slice(at).replace(/^\s*(=|→|->)\s*/, '').trim();
+    if (!source || !target || !sep) throw new Error(t('memory.badLine', { n: i + 1 }));
+    out[source] = target;
+  }
+  return out;
+}
+
+document.getElementById('memoryBtn').addEventListener('click', async () => {
+  if (!currentTitle) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/titles/${currentTitle.id}`);
+    if (res.ok) currentTitle = await res.json(); // pick up characters learned meanwhile
+  } catch { /* show what we have */ }
+  glossaryText.value = Object.entries(currentTitle.glossary || {}).map(([k, v]) => `${k} = ${v}`).join('\n');
+  peopleList.replaceChildren(...(currentTitle.characters || []).map((c) => personRow(c)));
+  paintPeopleEmpty();
+  memoryError.hidden = true;
+  memoryDialog.showModal();
+});
+
+document.getElementById('addPerson').addEventListener('click', () => {
+  const row = personRow();
+  peopleList.append(row);
+  paintPeopleEmpty();
+  row.querySelector('input').focus();
+});
+
+memoryForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!currentTitle) return;
+  try {
+    const glossary = parseGlossary(glossaryText.value);
+    const people = [...peopleList.querySelectorAll('.person')]
+      .map((row) => ({
+        name: row.querySelector('.person__name').value.trim(),
+        gender: row.querySelector('.person__gender').value,
+        notes: row.querySelector('.person__notes').value.trim(),
+      }))
+      .filter((p) => p.name);
+    const base = `${API_BASE}/api/titles/${currentTitle.id}`;
+    let res = await fetch(base, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ glossary }),
+    });
+    if (!res.ok) throw new Error(await errorText(res, t('err.memory')));
+    res = await fetch(`${base}/characters`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(people),
+    });
+    if (!res.ok) throw new Error(await errorText(res, t('err.memory')));
+    currentTitle = await res.json();
+    memoryDialog.close();
+    showNotice(t('memory.saved'));
+  } catch (err) {
+    memoryError.hidden = false;
+    memoryError.textContent = err.message;
+  }
+});
+
+// ── Settings ──────────────────────────────────────────────────────────────
+
+const settingsDialog = document.getElementById('settingsDialog');
+const settingsForm = document.getElementById('settingsForm');
+const settingsSummary = document.getElementById('settingsSummary');
+const settingsError = document.getElementById('settingsError');
+const modelList = document.getElementById('modelList');
+const targetLangSelect = document.getElementById('targetLang');
+const workersSelect = document.getElementById('chapterWorkers');
+const checkAllBtn = document.getElementById('checkAllModels');
+const checkAllStatus = document.getElementById('checkAllStatus');
+
+let appSettings = null; // GET /api/settings
+const CHECKS_KEY = 'model_checks';
+
+function loadChecks() {
+  try {
+    return JSON.parse(localStorage.getItem(CHECKS_KEY) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function saveCheck(model, result) {
+  const checks = loadChecks();
+  checks[model] = { ok: result.ok, seconds: result.seconds, error: result.error || '', at: Date.now() };
+  try { localStorage.setItem(CHECKS_KEY, JSON.stringify(checks)); } catch { /* ignore */ }
+}
+
+async function loadSettings() {
+  try {
+    const res = await fetch(`${API_BASE}/api/settings`);
+    if (!res.ok) return;
+    applySettings(await res.json());
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function applySettings(state) {
+  appSettings = state;
+  const langChanged = state.prefs.ui_lang !== uiLang;
+  if (langChanged) {
+    setUiLang(state.prefs.ui_lang);
+    rerenderView();
+  }
+  const target = state.prefs.target_lang.toUpperCase();
+  settingsSummary.textContent = `${state.effective.model} → ${target}`;
+  settingsSummary.parentElement.dataset.warn = state.llm_configured ? 'false' : 'true';
+}
+
+function rerenderView() {
+  if (!VIEWS.title.hidden && currentTitle) {
+    stopChapterTimers();
+    renderTitle(currentTitle);
+  } else if (!VIEWS.library.hidden) {
+    loadTitles();
+  }
+}
+
+function renderModelList(selected) {
+  const checks = loadChecks();
+  modelList.replaceChildren();
+  for (const m of appSettings.models) {
+    const row = document.createElement('label');
+    row.className = 'model';
+    row.dataset.available = m.available ? 'true' : 'false';
+
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'model';
+    radio.value = m.id;
+    radio.checked = m.id === selected;
+    radio.disabled = !m.available;
+
+    const info = document.createElement('span');
+    info.className = 'model__info';
+    const name = document.createElement('span');
+    name.className = 'model__name';
+    name.textContent = m.name;
+    const id = document.createElement('span');
+    id.className = 'model__id';
+    id.textContent = m.note === '.env' ? `${m.id} · ${t('settings.envModel')}` : [m.id, m.note].filter(Boolean).join(' · ');
+    info.append(name, id);
+
+    const cost = document.createElement('span');
+    cost.className = 'model__cost num';
+    cost.textContent = m.cost ? `×${String(m.cost).replace('.', uiLang === 'ru' ? ',' : '.')}` : '';
+
+    const status = document.createElement('span');
+    status.className = 'model__status';
+    paintModelStatus(status, m, checks[m.id]);
+
+    const check = document.createElement('button');
+    check.type = 'button';
+    check.className = 'btn btn--ghost btn--small';
+    check.textContent = t('settings.check');
+    check.hidden = !m.available;
+    check.addEventListener('click', async (e) => {
+      e.preventDefault();
+      await checkModel(m, status, check);
+    });
+
+    row.append(radio, info, cost, status, check);
+    modelList.append(row);
+  }
+}
+
+function paintModelStatus(el, model, check, busy = false) {
+  el.title = '';
+  if (busy) {
+    el.dataset.state = 'busy';
+    el.textContent = t('settings.checking');
+  } else if (!model.available) {
+    el.dataset.state = 'error';
+    el.textContent = t('settings.retired');
+  } else if (!check) {
+    el.dataset.state = 'new';
+    el.textContent = t('settings.unchecked');
+  } else if (check.ok) {
+    el.dataset.state = 'done';
+    el.textContent = `✓ ${t('settings.vision')} · ${t('settings.seconds', { s: check.seconds })}`;
+  } else {
+    el.dataset.state = 'error';
+    el.textContent = `✕ ${t('settings.visionFail')}`;
+    el.title = check.error || '';
+  }
+}
+
+async function checkModel(model, statusEl, button) {
+  button.disabled = true;
+  paintModelStatus(statusEl, model, null, true);
+  let result;
+  try {
+    const res = await fetch(`${API_BASE}/api/settings/check-model`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: model.id }),
+    });
+    result = res.ok ? await res.json() : { ok: false, seconds: 0, error: await errorText(res, 'HTTP error') };
+  } catch (err) {
+    result = { ok: false, seconds: 0, error: err.message };
+  }
+  saveCheck(model.id, result);
+  paintModelStatus(statusEl, model, loadChecks()[model.id]);
+  button.disabled = false;
+  return result.ok;
+}
+
+checkAllBtn.addEventListener('click', async () => {
+  // One by one: the provider limits how many requests may run at once.
+  const rows = [...modelList.querySelectorAll('.model')].filter((row) => row.dataset.available === 'true');
+  const models = appSettings.models.filter((m) => m.available);
+  checkAllBtn.disabled = true;
+  let ok = 0;
+  for (let i = 0; i < models.length; i++) {
+    checkAllStatus.textContent = t('settings.checkProgress', { done: i, total: models.length });
+    const row = rows[i];
+    if (await checkModel(models[i], row.querySelector('.model__status'), row.querySelector('button'))) ok += 1;
+  }
+  checkAllStatus.textContent = t('settings.checkDone', { ok, total: models.length });
+  checkAllBtn.disabled = false;
+});
+
+async function fillUsage() {
+  const grid = document.getElementById('usageGrid');
+  const models = document.getElementById('usageModels');
+  grid.replaceChildren();
+  models.replaceChildren();
+  let data;
+  try {
+    const res = await fetch(`${API_BASE}/api/settings/usage`);
+    if (!res.ok) return;
+    data = await res.json();
+  } catch {
+    return;
+  }
+  if (!data.total.requests) {
+    const empty = document.createElement('p');
+    empty.className = 'field__hint';
+    empty.textContent = t('usage.empty');
+    grid.append(empty);
+    return;
+  }
+  for (const key of ['today', 'month', 'total']) {
+    const u = data[key];
+    const cell = document.createElement('div');
+    cell.className = 'usage__cell';
+    const label = document.createElement('span');
+    label.className = 'usage__label';
+    label.textContent = t(`usage.${key}`);
+    const value = document.createElement('span');
+    value.className = 'usage__value num';
+    value.textContent = fmtTokens(u.cost);
+    const meta = document.createElement('span');
+    meta.className = 'usage__meta';
+    meta.textContent = `${t('usage.tokens', { n: fmtTokens(u.tokens) })} · ${t('usage.requests', { n: u.requests })}`;
+    cell.append(label, value, meta);
+    grid.append(cell);
+  }
+  for (const m of data.models) {
+    const row = document.createElement('div');
+    row.className = 'usage__model';
+    const name = document.createElement('span');
+    name.textContent = `${m.model} · ×${m.multiplier}`;
+    const value = document.createElement('span');
+    value.className = 'num';
+    value.textContent = `${t('usage.tokens', { n: fmtTokens(m.tokens) })} → ${t('usage.cost', { n: fmtTokens(m.cost) })}`;
+    row.append(name, value);
+    models.append(row);
+  }
+}
+
+function fillSettingsForm() {
+  const { prefs, effective, defaults, target_langs: targets } = appSettings;
+  renderModelList(effective.model);
+
+  targetLangSelect.replaceChildren();
+  for (const [code, native] of Object.entries(targets)) {
+    const opt = document.createElement('option');
+    opt.value = code;
+    const local = langName(code);
+    opt.textContent = local.toLowerCase() === native.toLowerCase() ? native : `${local} · ${native}`;
+    opt.selected = code === prefs.target_lang;
+    targetLangSelect.append(opt);
+  }
+
+  workersSelect.replaceChildren();
+  for (let n = 0; n <= 8; n++) {
+    const opt = document.createElement('option');
+    opt.value = String(n);
+    opt.textContent = n === 0 ? t('settings.workersDefault', { n: defaults.chapter_workers }) : String(n);
+    opt.selected = n === prefs.chapter_workers;
+    workersSelect.append(opt);
+  }
+
+  settingsForm.querySelectorAll('input[name="ui_lang"]').forEach((input) => {
+    input.checked = input.value === prefs.ui_lang;
+  });
+  fillUsage();
+  settingsError.hidden = appSettings.llm_configured;
+  settingsError.textContent = appSettings.llm_configured ? '' : t('settings.noKey');
+  checkAllStatus.textContent = '';
+}
+
+document.getElementById('settingsBtn').addEventListener('click', async () => {
+  await loadSettings();
+  if (!appSettings) return;
+  fillSettingsForm();
+  settingsDialog.showModal();
+});
+
+// Preview the interface language right away; Cancel puts the saved one back.
+settingsForm.querySelectorAll('input[name="ui_lang"]').forEach((input) => {
+  input.addEventListener('change', () => {
+    setUiLang(input.value);
+    fillSettingsForm();
+    settingsForm.querySelector(`input[name="ui_lang"][value="${input.value}"]`).checked = true;
+  });
+});
+
+settingsDialog.addEventListener('close', () => {
+  if (appSettings && uiLang !== appSettings.prefs.ui_lang) setUiLang(appSettings.prefs.ui_lang);
+});
+
+settingsForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(settingsForm);
+  const body = {
+    model: fd.get('model') || appSettings.effective.model,
+    target_lang: fd.get('target_lang'),
+    ui_lang: fd.get('ui_lang') || uiLang,
+    chapter_workers: Number(fd.get('chapter_workers') || 0),
+  };
+  // The .env model is the default: store it as "no override".
+  if (body.model === appSettings.defaults.model) body.model = '';
+  try {
+    const res = await fetch(`${API_BASE}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(await errorText(res, t('err.settings')));
+    const state = await res.json();
+    appSettings = state; // before close(): the close handler compares languages
+    settingsDialog.close();
+    uiLang = '';  // force applySettings to re-render in the saved language
+    applySettings(state);
+    showNotice('');
+  } catch (err) {
+    settingsError.hidden = false;
+    settingsError.textContent = err.message;
+  }
+});
+
 // ── Boot ──────────────────────────────────────────────────────────────────
 
 showView('lab');
+loadSettings();

@@ -1,4 +1,10 @@
-"""Client for codex.sale (OpenAI-compatible Responses API)."""
+"""Client for any OpenAI-compatible LLM provider.
+
+Two wire formats are supported (settings.llm_api):
+- "responses": POST /responses, the OpenAI Responses API (codex.sale, OpenAI);
+- "chat":      POST /chat/completions, understood by almost every provider
+               and local server (Ollama, LM Studio, vLLM, OpenRouter, ...).
+"""
 
 from __future__ import annotations
 
@@ -14,6 +20,7 @@ import cv2
 import httpx
 import numpy as np
 
+from . import prefs, usage
 from .config import settings
 
 log = logging.getLogger("llm")
@@ -41,7 +48,7 @@ def client() -> httpx.AsyncClient:
     """One shared client: keeps connections alive across the whole chapter."""
     global _client
     if _client is None or _client.is_closed:
-        _client = httpx.AsyncClient(timeout=settings.codex_timeout)
+        _client = httpx.AsyncClient(timeout=settings.llm_timeout)
     return _client
 
 
@@ -49,7 +56,7 @@ def limiter() -> asyncio.Semaphore:
     """One budget of in-flight requests shared by every chapter and page."""
     global _limiter
     if _limiter is None:
-        _limiter = asyncio.Semaphore(max(1, settings.codex_concurrency))
+        _limiter = asyncio.Semaphore(max(1, settings.llm_concurrency))
     return _limiter
 
 
@@ -73,6 +80,13 @@ def image_to_data_url(image_bgr: np.ndarray, max_side: int, quality: int | None 
 
 
 def _output_text(data: dict[str, Any]) -> str:
+    choices = data.get("choices")
+    if isinstance(choices, list) and choices:  # chat/completions
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, list):
+            return "".join(c.get("text", "") for c in content if isinstance(c, dict))
+        return content or ""
     if isinstance(data.get("output_text"), str):
         return data["output_text"]
     parts: list[str] = []
@@ -132,31 +146,70 @@ def _schema_prompt(system: str, schema: dict[str, Any]) -> str:
     )
 
 
+def _build_request(
+    system: str,
+    user_text: str,
+    image_url: str | None,
+    schema: dict[str, Any],
+    schema_name: str,
+    model: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    base = settings.llm_base_url.rstrip("/")
+    if settings.llm_api == "chat":
+        content: list[dict[str, Any]] = [{"type": "text", "text": user_text}]
+        if image_url:
+            content.append({"type": "image_url", "image_url": {"url": image_url}})
+        return base + "/chat/completions", {
+            "model": model or prefs.model(),
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": content},
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": schema_name, "schema": schema, "strict": True},
+            },
+        }
+
+    content = [{"type": "input_text", "text": user_text}]
+    if image_url:
+        content.append({"type": "input_image", "image_url": image_url})
+    return base + "/responses", {
+        "model": model or prefs.model(),
+        "instructions": system,
+        "input": [{"role": "user", "content": content}],
+        "text": {"format": {"type": "json_schema", "name": schema_name, "schema": schema, "strict": True}},
+    }
+
+
+def _has_structured_output(body: dict[str, Any]) -> bool:
+    return "text" in body or "response_format" in body
+
+
+def _drop_structured_output(body: dict[str, Any], system_with_schema: str) -> None:
+    if "response_format" in body:
+        body.pop("response_format")
+        body["messages"][0]["content"] = system_with_schema
+    else:
+        body.pop("text", None)
+        body["instructions"] = system_with_schema
+
+
 async def complete_json(
     system: str,
     user_text: str,
     image_url: str | None,
     schema: dict[str, Any],
     schema_name: str = "result",
+    model: str | None = None,
 ) -> dict[str, Any]:
-    if not settings.codex_api_key:
-        raise LLMError("CODEX_API_KEY is not set in backend/.env")
+    if not settings.llm_api_key:
+        raise LLMError("LLM_API_KEY is not set in backend/.env")
 
-    content: list[dict[str, Any]] = [{"type": "input_text", "text": user_text}]
-    if image_url:
-        content.append({"type": "input_image", "image_url": image_url})
-    body: dict[str, Any] = {
-        "model": settings.codex_model,
-        "instructions": system,
-        "input": [{"role": "user", "content": content}],
-        "text": {
-            "format": {"type": "json_schema", "name": schema_name, "schema": schema, "strict": True}
-        },
-    }
-    headers = {"Authorization": f"Bearer {settings.codex_api_key}"}
-    url = settings.codex_base_url.rstrip("/") + "/responses"
+    url, body = _build_request(system, user_text, image_url, schema, schema_name, model)
+    headers = {"Authorization": f"Bearer {settings.llm_api_key}"}
 
-    attempts = max(1, settings.codex_retries)
+    attempts = max(1, settings.llm_retries)
     last_error: Exception | None = None
     attempt = 0
     while attempt < attempts:
@@ -164,19 +217,18 @@ async def complete_json(
             async with limiter():  # one shared budget of in-flight requests
                 resp = await client().post(url, json=body, headers=headers)
         except httpx.HTTPError as e:  # network hiccup: retry like a 5xx
-            last_error = LLMError(f"codex.sale request failed: {e}")
+            last_error = LLMError(f"LLM request failed: {e}")
             if attempt < attempts - 1:
                 await asyncio.sleep(_retry_delay(None, attempt))
                 attempt += 1
                 continue
             raise last_error from e
 
-        if resp.status_code == 400 and "text" in body:
+        if resp.status_code == 400 and _has_structured_output(body):
             # Proxy may not support structured outputs: keep the schema in the
             # prompt so the model still knows what to produce.
-            body.pop("text")
-            body["instructions"] = _schema_prompt(system, schema)
-            last_error = LLMError(f"codex.sale 400: {resp.text[:300]}")
+            _drop_structured_output(body, _schema_prompt(system, schema))
+            last_error = LLMError(f"LLM 400: {resp.text[:300]}")
             if attempt < attempts - 1:
                 await asyncio.sleep(0.2)
                 attempt += 1
@@ -192,19 +244,22 @@ async def complete_json(
                 delay = _retry_delay(resp, attempt, code)
                 if code == CONCURRENCY_CODE:
                     log.info(
-                        "codex.sale 429 (лимит одновременных запросов): повтор %d/%d через %.1fс",
+                        "LLM 429 (лимит одновременных запросов): повтор %d/%d через %.1fс",
                         attempt + 1, attempts - 1, delay,
                     )
-                last_error = LLMError(f"codex.sale {resp.status_code}: {resp.text[:300]}")
+                last_error = LLMError(f"LLM {resp.status_code}: {resp.text[:300]}")
                 await asyncio.sleep(delay)
                 attempt += 1
                 continue
 
         if resp.status_code >= 400:
-            raise LLMError(f"codex.sale {resp.status_code}: {resp.text[:300]}")
+            raise LLMError(f"LLM {resp.status_code}: {resp.text[:300]}")
 
         try:
-            return _parse_json(_output_text(resp.json()))
+            data = resp.json()
+            # Spent tokens count even when the answer turns out unusable.
+            usage.record(body["model"], data.get("usage"))
+            return _parse_json(_output_text(data))
         except (json.JSONDecodeError, LLMError) as e:
             last_error = e
             if attempt < attempts - 1:
@@ -215,4 +270,4 @@ async def complete_json(
 
         attempt += 1
 
-    raise last_error or LLMError("codex.sale: no usable response")
+    raise last_error or LLMError("LLM: no usable response")

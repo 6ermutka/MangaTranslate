@@ -96,7 +96,7 @@ def detect(image_bgr: np.ndarray, threshold: float | None = None) -> list[Detect
         log.warning("CoreML inference failed (%s); falling back to CPU", e)
         labels, boxes, scores = _cpu_session().run(None, feeds)
     out: list[Detection] = []
-    for lab, box, sc in zip(labels[0], boxes[0], scores[0]):
+    for lab, box, sc in zip(labels[0], boxes[0], scores[0], strict=False):
         if sc < threshold:
             continue
         x1, y1, x2, y2 = box
