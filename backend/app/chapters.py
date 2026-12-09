@@ -211,6 +211,33 @@ class ChapterBusy(RuntimeError):
     pass
 
 
+def add_local_chapter(tid: str, name: str, number: str, files: list[tuple[str, bytes]]) -> Chapter:
+    """A chapter assembled from scans uploaded by hand.
+
+    The scans are kept as base64 in one JSON file per chapter; the chapter in
+    title.json holds only what every chapter holds — page sizes, hashes and
+    translated regions — so it goes through the same pipeline as MangaDex.
+    """
+    if not files:
+        raise ValueError("нет страниц")
+    title = library.load(tid)
+    chapter = library.add_chapter(tid, name, number=number, language=title.source_lang)
+    page_list: list[Page] = []
+    for i, (_mime, data) in enumerate(files):
+        img = _decode(data)
+        page_list.append(
+            Page(
+                index=i, file="", width=int(img.shape[1]), height=int(img.shape[0]),
+                image_hash=_sha(data),
+            )
+        )
+    chapter.pages = page_list
+    chapter.total_pages = len(page_list)
+    _save(title, chapter)
+    library.save_scans(tid, chapter.id, files)
+    return chapter
+
+
 def page_of(title, cid: str, index: int) -> Page:
     chapter = _find(title, cid)
     if not 0 <= index < len(chapter.pages):
@@ -218,7 +245,10 @@ def page_of(title, cid: str, index: int) -> Page:
     return chapter.pages[index]
 
 
-def edit_region(tid: str, cid: str, index: int, rid: int, translation: str):
+def edit_region(tid: str, cid: str, index: int, rid: int, translation: str | None = None,
+                box: list[int] | None = None, bubble: list[int] | None = None,
+                rotation: float | None = None):
+    """Edit one bubble: its text, its rectangle, or its angle."""
     title = library.load(tid)
     chapter = _find(title, cid)
     if chapter.status == "translating":
@@ -229,9 +259,62 @@ def edit_region(tid: str, cid: str, index: int, rid: int, translation: str):
     region = next((r for r in page.regions if r.id == rid), None)
     if region is None:
         raise PageMissing("регион не найден")
-    region.translation = translation.strip()
+    if translation is not None:
+        region.translation = translation.strip()
+    if box is not None:
+        region.box = _checked_box(box, page)
+    if bubble is not None:
+        region.bubble = None if len(bubble) == 0 else _checked_box(bubble, page)
+    if rotation is not None:
+        region.rotation = round(float(rotation), 1) % 360
     _save(title, chapter)
     return region
+
+
+def _checked_box(box: list[int], page: Page) -> tuple[int, int, int, int]:
+    """Clamp a rectangle to the page and reject degenerate ones."""
+    x1, y1, x2, y2 = (int(round(v)) for v in box)
+    x1, x2 = sorted((max(0, x1), min(page.width or x2, x2)))
+    y1, y2 = sorted((max(0, y1), min(page.height or y2, y2)))
+    if x2 - x1 < 8 or y2 - y1 < 8:
+        raise ValueError("слишком маленький бабл")
+    return x1, y1, x2, y2
+
+
+def add_region(tid: str, cid: str, index: int, box: list[int], bubble: list[int] | None = None,
+               translation: str = "", kind: str = "speech"):
+    """Draw a new bubble by hand on a page the detector missed."""
+    title = library.load(tid)
+    chapter = _find(title, cid)
+    if chapter.status == "translating":
+        raise ChapterBusy("глава сейчас переводится — дождитесь конца")
+    page = page_of(title, cid, index)
+    region = Region(
+        id=max((r.id for r in page.regions), default=0) + 1,
+        box=_checked_box(box, page),
+        bubble=None if not bubble else _checked_box(bubble, page),
+        translation=translation.strip(),
+        kind=kind if kind in ("speech", "thought", "narration", "sign", "sfx") else "speech",
+    )
+    page.regions.append(region)
+    if page.status == "new":
+        page.status = "translated"  # a hand-made bubble makes the page renderable
+    _save(title, chapter)
+    return region
+
+
+def delete_region(tid: str, cid: str, index: int, rid: int) -> bool:
+    title = library.load(tid)
+    chapter = _find(title, cid)
+    if chapter.status == "translating":
+        raise ChapterBusy("глава сейчас переводится — дождитесь конца")
+    page = page_of(title, cid, index)
+    before = len(page.regions)
+    page.regions = [r for r in page.regions if r.id != rid]
+    if len(page.regions) == before:
+        return False
+    _save(title, chapter)
+    return True
 
 
 def status_summary(title, cid: str) -> dict[str, Any]:
@@ -283,9 +366,10 @@ async def _run(tid: str, cid: str, force: bool = False) -> None:
     title = library.load(tid)
     chapter = _find(title, cid)
     tag = f"{title.name} · {chapter.name}"
-    if not chapter.mangadex_id:
+    local = not chapter.mangadex_id
+    if local and not library.has_scans(tid, cid):
         chapter.status = "error"
-        chapter.error = "У главы нет id MangaDex"
+        chapter.error = "У главы нет сканов"
         _save(title, chapter)
         return
 
@@ -299,7 +383,10 @@ async def _run(tid: str, cid: str, force: bool = False) -> None:
     started = time.monotonic()
     project: Project | None = None
     try:
-        urls = await mangadex.chapter_pages(chapter.mangadex_id)
+        if local:
+            urls = [""] * len(await asyncio.to_thread(library.load_scans, tid, cid))
+        else:
+            urls = await mangadex.chapter_pages(chapter.mangadex_id)
         total = len(urls)
         chapter.total_pages = total
         while len(chapter.pages) < total:
@@ -377,6 +464,14 @@ def _secs(value: float) -> str:
     return f"{value:.1f}с" if value < 10 else f"{value:.0f}с"
 
 
+async def _source_bytes(title, chapter: Chapter, index: int, url: str = "") -> bytes:
+    """The scan of one page: downloaded from MangaDex, or stored by hand."""
+    if url:
+        return await mangadex.download(url)
+    _mime, data = await asyncio.to_thread(library.load_scan, title.id, chapter.id, index)
+    return data
+
+
 async def _translate_page(
     tag: str, title, project: Project, chapter: Chapter,
     index: int, total: int, url: str, page: Page, force: bool,
@@ -387,7 +482,7 @@ async def _translate_page(
         return
 
     started = time.monotonic()
-    data = await mangadex.download(url)
+    data = await _source_bytes(title, chapter, index, url)
     page.image_hash = _sha(data)
     img = await asyncio.to_thread(_decode, data)
     page.width, page.height = int(img.shape[1]), int(img.shape[0])
@@ -436,23 +531,32 @@ async def _page_urls(title, chapter: Chapter) -> list[str]:
 
 
 async def fetch_page(title, chapter: Chapter, index: int) -> tuple[str, bytes]:
-    """Download one page and verify it still matches the stored hash."""
-    urls = await _page_urls(title, chapter)
-    if not 0 <= index < len(urls):
-        raise PageMissing("нет такой страницы")
+    """Fetch one page and verify it still matches the stored hash."""
     key = f"{chapter.id}:{index}"
     cached = _bytes_cache.get(key)
+    if chapter.mangadex_id:
+        urls = await _page_urls(title, chapter)
+        if not 0 <= index < len(urls):
+            raise PageMissing("нет такой страницы")
+        url = urls[index]
+    else:
+        stored = await asyncio.to_thread(library.load_scans, title.id, chapter.id)
+        if not 0 <= index < len(stored):
+            raise PageMissing("нет такой страницы")
+        url = ""
+
     if cached:
         _bytes_cache.move_to_end(key)
         digest, data = cached
     else:
-        data = await mangadex.download(urls[index])
+        data = await _source_bytes(title, chapter, index, url)
         digest = _sha(data)
         _remember_bytes(key, digest, data)
 
-    stored = chapter.pages[index].image_hash if index < len(chapter.pages) else ""
-    if stored and stored != digest:
-        raise PageChanged("страница на MangaDex изменилась с момента перевода")
+    stored_hash = chapter.pages[index].image_hash if index < len(chapter.pages) else ""
+    if stored_hash and stored_hash != digest:
+        where = "на MangaDex" if chapter.mangadex_id else "у скана"
+        raise PageChanged(f"страница {where} изменилась с момента перевода")
     return digest, data
 
 
@@ -463,8 +567,6 @@ def _mime(data: bytes) -> str:
 async def render_page(tid: str, cid: str, index: int, variant: str) -> tuple[bytes, str]:
     title = library.load(tid)
     chapter = _find(title, cid)
-    if not chapter.mangadex_id:
-        raise PageMissing("глава не привязана к MangaDex")
 
     _digest, data = await fetch_page(title, chapter, index)
     if variant == "original":
@@ -481,7 +583,10 @@ async def render_page(tid: str, cid: str, index: int, variant: str) -> tuple[byt
         out = await asyncio.to_thread(cleaner.clean_page, img, page.regions)
     elif variant == "translated":
         cleaned = await asyncio.to_thread(cleaner.clean_page, img, page.regions)
-        out = await asyncio.to_thread(typesetter.render_page, cleaned, page.regions, chapter.target_lang or "ru")
+        out = await asyncio.to_thread(
+            typesetter.render_page, cleaned, page.regions,
+            chapter.target_lang or "ru", title.font,
+        )
     else:
         raise PageMissing("неизвестный вариант страницы")
 
@@ -529,8 +634,6 @@ def _write_pdf(pages: list[Image.Image], path: Path) -> int:
 def start_pdf(tid: str, cid: str) -> str:
     title = library.load(tid)
     chapter = _find(title, cid)
-    if not chapter.mangadex_id:
-        raise PageMissing("глава не привязана к MangaDex")
     done = sum(1 for p in chapter.pages if p.status == "translated")
     total = chapter.total_pages or len(chapter.pages)
     if not total or done < total:

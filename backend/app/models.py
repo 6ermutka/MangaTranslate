@@ -22,6 +22,9 @@ class Region(BaseModel):
     gender: Gender = "unknown"
     addressee_gender: Gender = "unknown"
     kind: Kind = "speech"
+    # Degrees, clockwise, applied by the typesetter. Set by hand in the reader:
+    # a box turned 360° reads like an upright one, 90° runs along a strip.
+    rotation: float = 0.0
 
 
 class Page(BaseModel):
@@ -87,3 +90,5 @@ class Title(BaseModel):
     glossary: dict[str, str] = Field(default_factory=dict)
     characters: list[Character] = Field(default_factory=list)
     chapters: list[Chapter] = Field(default_factory=list)
+    # Font file used to letter this title's pages; empty = pick by language.
+    font: str = ""

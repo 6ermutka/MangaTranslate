@@ -29,6 +29,9 @@ const importForm = document.getElementById('importForm');
 const chapterDialog = document.getElementById('chapterDialog');
 const chapterForm = document.getElementById('chapterForm');
 const chapterProject = document.getElementById('chapterProject');
+const chapterPages = document.getElementById('chapterPages');
+const chapterScans = document.getElementById('chapterScans');
+const chapterScanList = document.getElementById('chapterScanList');
 
 const reader = document.getElementById('reader');
 const readerImage = document.getElementById('readerImage');
@@ -582,6 +585,54 @@ function renderLocalChapters(title, list, empty) {
       const actions = document.createElement('span');
       actions.className = 'chapter__actions';
 
+      const pages = ch.pages || [];
+      const done = pages.filter((p) => p.status === 'translated').length;
+      const total = ch.total_pages || pages.length;
+
+      if (pages.length) {
+        const badge = document.createElement('span');
+        badge.className = 'chapter__status';
+        badge.dataset.state = ch.status === 'error' ? 'error' : ch.status === 'translated' ? 'done' : 'new';
+        badge.textContent = ch.status === 'error' ? t('chapter.error')
+          : ch.status === 'translating' ? t('chapter.progress', { done, total: total || '…' })
+            : ch.status === 'translated' ? t('chapter.translated')
+              : done > 0 ? t('chapter.progress', { done, total: total || '…' }) : t('chapter.new');
+        li.append(badge);
+
+        const translate = document.createElement('button');
+        translate.type = 'button';
+        translate.className = 'btn btn--accent btn--small';
+        translate.disabled = ch.status === 'translating';
+        translate.textContent = ch.status === 'translating' ? `${done}/${total || '…'}`
+          : done > 0 ? t('chapter.continue') : t('chapter.translate');
+        translate.addEventListener('click', async () => {
+          translate.disabled = true;
+          try {
+            const res = await fetch(`${API_BASE}/api/titles/${title.id}/chapters/${ch.id}/translate`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ force: ch.status === 'translated' }),
+            });
+            if (!res.ok) throw new Error(await errorText(res, t('err.startChapter')));
+            openTitle(title.id);
+          } catch (err) {
+            showNotice(err.message);
+            translate.disabled = false;
+          }
+        });
+        actions.append(translate);
+
+        const read = document.createElement('button');
+        read.type = 'button';
+        read.className = 'btn btn--ghost btn--small';
+        read.textContent = t('chapter.read');
+        read.disabled = done === 0;
+        read.addEventListener('click', () => {
+          openReaderWith(chapterSource(title.id, ch.id), total, ch.name, 0, title.id);
+        });
+        actions.append(read);
+      }
+
       if (ch.project_id) {
         const open = document.createElement('a');
         open.className = 'btn btn--ghost btn--small';
@@ -1021,6 +1072,60 @@ const editorSource = document.getElementById('editorSource');
 const editorText = document.getElementById('editorText');
 const editorError = document.getElementById('editorError');
 const editorSave = document.getElementById('editorSave');
+const editorDelete = document.getElementById('editorDelete');
+const readerAddBubble = document.getElementById('readerAddBubble');
+const readerFont = document.getElementById('readerFont');
+const readerFontWrap = document.getElementById('readerFontWrap');
+
+// ── Font of the title's lettering ────────────────────────────────────────
+
+let fontsLoaded = null;
+
+async function loadFonts() {
+  if (!fontsLoaded) {
+    fontsLoaded = fetch(`${API_BASE}/api/titles/fonts`)
+      .then((r) => (r.ok ? r.json() : []))
+      .catch(() => []);
+  }
+  return fontsLoaded;
+}
+
+async function paintFontPicker(titleId) {
+  const [fonts, title] = await Promise.all([
+    loadFonts(),
+    fetch(`${API_BASE}/api/titles/${titleId}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
+  if (readerState?.titleId !== titleId) return; // another title opened meanwhile
+  readerFont.replaceChildren();
+  const auto = document.createElement('option');
+  auto.value = '';
+  auto.textContent = t('reader.autoFont');
+  readerFont.append(auto);
+  for (const font of fonts) {
+    const option = document.createElement('option');
+    option.value = font.id;
+    option.textContent = font.name;
+    readerFont.append(option);
+  }
+  readerFont.value = title?.font || '';
+}
+
+readerFont.addEventListener('change', async () => {
+  const s = readerState;
+  if (!s?.titleId) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/titles/${s.titleId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ font: readerFont.value }),
+    });
+    if (!res.ok) throw new Error(await errorText(res, t('err.editor')));
+    s.version = Date.now();
+    readerImage.src = pageSrc(s.index); // the whole title is re-lettered
+  } catch (err) {
+    showReaderNotice(err.message);
+  }
+});
 
 function chapterSource(titleId, chapterId) {
   const base = `${API_BASE}/api/titles/${titleId}/chapters/${chapterId}/pages`;
@@ -1050,17 +1155,19 @@ function openReader(titleId, ch) {
   if (!ch.local_id) return;
   const total = ch.total_pages || ch.pages || 0;
   if (!total) return;
-  openReaderWith(chapterSource(titleId, ch.local_id), total, chapterLabel(ch));
+  openReaderWith(chapterSource(titleId, ch.local_id), total, chapterLabel(ch), 0, titleId);
 }
 
-function openReaderWith(source, total, label, index = 0) {
+function openReaderWith(source, total, label, index = 0, titleId = null) {
   readerState = {
-    source, total, label, index, zoom: 1,
-    mode: savedReaderMode(), compare: false, edit: false,
+    source, total, label, index, zoom: 1, titleId,
+    mode: savedReaderMode(), compare: false, edit: false, draw: false,
     regions: null, version: Date.now(), // version busts the cache after an edit
   };
   reader.hidden = false;
   readerTitle.textContent = label;
+  readerFontWrap.hidden = !titleId;
+  if (titleId) paintFontPicker(titleId);
   document.body.classList.add('reader-open');
   renderReaderMode();
 }
@@ -1282,10 +1389,12 @@ function setEdit(on) {
   readerState.edit = on;
   readerEditBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
   readerViewport.classList.toggle('is-editing', on);
+  readerAddBubble.hidden = !on;
   if (on) {
     setReaderZoom(1);
     loadRegions();
   } else {
+    setDrawing(false);
     readerBoxes.hidden = true;
     closeEditor();
   }
@@ -1314,45 +1423,213 @@ async function loadRegions() {
   }
 }
 
+// ── Editing a bubble ─────────────────────────────────────────────────────
+
+let editing = null; // { region, box }
+
+const HANDLE_DIRS = {
+  nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5],
+  se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5],
+};
+
+function pageMetrics() {
+  const rect = readerImage.getBoundingClientRect();
+  const data = readerState?.regions;
+  const w = data?.width || readerImage.naturalWidth;
+  const h = data?.height || readerImage.naturalHeight;
+  return { rect, w, h };
+}
+
+function toPage(clientX, clientY) {
+  const { rect, w, h } = pageMetrics();
+  return {
+    x: ((clientX - rect.left) / rect.width) * w,
+    y: ((clientY - rect.top) / rect.height) * h,
+  };
+}
+
+function setBoxRect(el, box, w, h) {
+  el.style.left = `${(box[0] / w) * 100}%`;
+  el.style.top = `${(box[1] / h) * 100}%`;
+  el.style.width = `${((box[2] - box[0]) / w) * 100}%`;
+  el.style.height = `${((box[3] - box[1]) / h) * 100}%`;
+}
+
 function drawBoxes() {
   const s = readerState;
   const data = s.regions;
   readerBoxes.replaceChildren();
+  if (!data) return;
   const w = data.width || readerImage.naturalWidth;
   const h = data.height || readerImage.naturalHeight;
   const editable = data.regions.filter((r) => (r.source || r.translation));
-  if (!w || !h || !editable.length) {
+  if (!w || !h) {
+    readerBoxes.hidden = true;
+    return;
+  }
+  if (!editable.length) {
     showReaderNotice(t('editor.noRegions'));
+    // The overlay stays up so a bubble can still be drawn by hand.
+    readerBoxes.hidden = false;
     return;
   }
   for (const r of editable) {
-    const [x1, y1, x2, y2] = r.bubble || r.box;
     const box = document.createElement('button');
     box.type = 'button';
     box.className = 'reader__box';
-    box.style.left = `${(x1 / w) * 100}%`;
-    box.style.top = `${(y1 / h) * 100}%`;
-    box.style.width = `${((x2 - x1) / w) * 100}%`;
-    box.style.height = `${((y2 - y1) / h) * 100}%`;
+    setBoxRect(box, r.bubble || r.box, w, h);
+    box.style.transform = `rotate(${r.rotation || 0}deg)`;
     box.title = r.translation || r.source;
     box.addEventListener('click', (e) => {
       e.stopPropagation();
       openEditor(r, box);
     });
+    box.dataset.rid = String(r.id);
     readerBoxes.append(box);
   }
   readerBoxes.hidden = false;
+  if (editing) {
+    const again = readerBoxes.querySelector(`.reader__box[data-rid="${editing.region.id}"]`);
+    if (again) activateBox(again, editing.region);
+    else closeEditor();
+  }
 }
 
-let editing = null; // { region, box }
+function activateBox(box, region) {
+  readerBoxes.querySelectorAll('.reader__box').forEach((el) => el.classList.remove('is-active'));
+  box.classList.add('is-active');
+  box.replaceChildren();
+  for (const dir of Object.keys(HANDLE_DIRS)) {
+    const handle = document.createElement('span');
+    handle.className = 'reader__handle';
+    handle.dataset.dir = dir;
+    handle.style.left = `${HANDLE_DIRS[dir][0] * 100}%`;
+    handle.style.top = `${HANDLE_DIRS[dir][1] * 100}%`;
+    handle.addEventListener('pointerdown', (e) => startResize(e, box, region, dir));
+    box.append(handle);
+  }
+  const turn = document.createElement('span');
+  turn.className = 'reader__handle reader__handle--rotate';
+  turn.title = t('editor.rotated', { deg: Math.round(region.rotation || 0) });
+  turn.addEventListener('pointerdown', (e) => startRotate(e, box, region));
+  box.append(turn);
+  editing = { region, box };
+}
+
+async function saveGeometry(region, patch) {
+  const s = readerState;
+  if (!s) return;
+  try {
+    const res = await fetch(s.source.region(s.index, region.id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) throw new Error(await errorText(res, t('err.editor')));
+    Object.assign(region, await res.json());
+    s.version = Date.now();
+    readerImage.src = pageSrc(s.index); // the page is redrawn with the new text
+  } catch (err) {
+    showReaderNotice(err.message);
+  }
+}
+
+function startResize(e, boxEl, region, dir) {
+  e.preventDefault();
+  e.stopPropagation();
+  const { w, h } = pageMetrics();
+  const start = toPage(e.clientX, e.clientY);
+  const orig = [...(region.bubble || region.box)];
+  const angle = ((region.rotation || 0) * Math.PI) / 180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const minSide = 12;
+  let rect = orig;
+
+  const anchor = (b) => {
+    const [x1, y1, x2, y2] = b;
+    const ax = dir.includes('w') ? x2 : x1;
+    const ay = dir.includes('n') ? y2 : y1;
+    return { x: dir.includes('e') || dir.includes('w') ? ax : (x1 + x2) / 2,
+             y: dir.includes('n') || dir.includes('s') ? ay : (y1 + y2) / 2 };
+  };
+  const q = anchor(orig);
+
+  const move = (ev) => {
+    const p = toPage(ev.clientX, ev.clientY);
+    const dx = p.x - start.x, dy = p.y - start.y;
+    // Pointer delta in the box's own (rotated) frame.
+    const lx = dx * cos + dy * sin;
+    const ly = -dx * sin + dy * cos;
+    let [x1, y1, x2, y2] = orig;
+    if (dir.includes('w')) x1 = Math.min(orig[2] - minSide, orig[0] + lx);
+    if (dir.includes('e')) x2 = Math.max(orig[0] + minSide, orig[2] + lx);
+    if (dir.includes('n')) y1 = Math.min(orig[3] - minSide, orig[1] + ly);
+    if (dir.includes('s')) y2 = Math.max(orig[1] + minSide, orig[3] + ly);
+    rect = [x1, y1, x2, y2];
+    // Turning happens about the centre, so keep the anchored corner still.
+    if (angle) {
+      const c0 = { x: (orig[0] + orig[2]) / 2, y: (orig[1] + orig[3]) / 2 };
+      const c1 = { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
+      const rot = (p, c) => ({
+        x: c.x + (p.x - c.x) * cos - (p.y - c.y) * sin,
+        y: c.y + (p.x - c.x) * sin + (p.y - c.y) * cos,
+      });
+      const s0 = rot(q, c0), s1 = rot(q, c1);
+      const tx = s0.x - s1.x, ty = s0.y - s1.y;
+      rect = [x1 + tx, y1 + ty, x2 + tx, y2 + ty];
+    }
+    setBoxRect(boxEl, rect, w, h);
+  };
+
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    const rounded = rect.map((v) => Math.round(v));
+    const field = region.bubble ? 'bubble' : 'box';
+    region[field] = rounded;
+    saveGeometry(region, { [field]: rounded });
+  };
+
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up, { once: true });
+}
+
+function startRotate(e, boxEl, region) {
+  e.preventDefault();
+  e.stopPropagation();
+  const { w, h } = pageMetrics();
+  const b = region.bubble || region.box;
+  const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+  let angle = region.rotation || 0;
+
+  const move = (ev) => {
+    const p = toPage(ev.clientX, ev.clientY);
+    angle = Math.round((Math.atan2(p.y - cy, p.x - cx) * 180) / Math.PI + 90);
+    if (angle < 0) angle += 360;
+    region.rotation = angle % 360;
+    boxEl.style.transform = `rotate(${region.rotation}deg)`;
+    const handle = boxEl.querySelector('.reader__handle--rotate');
+    if (handle) handle.title = t('editor.rotated', { deg: region.rotation });
+    boxEl.style.setProperty('--deg', region.rotation);
+    showReaderNotice(t('editor.rotated', { deg: region.rotation }));
+  };
+
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    saveGeometry(region, { rotation: region.rotation });
+  };
+
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up, { once: true });
+}
 
 function openEditor(region, box) {
-  readerBoxes.querySelectorAll('.is-active').forEach((el) => el.classList.remove('is-active'));
-  box.classList.add('is-active');
-  editing = { region, box };
+  activateBox(box, region);
   editorSource.value = region.source || '';
   editorText.value = region.translation || '';
   editorError.hidden = true;
+  editorDelete.hidden = !region.id;
   regionEditor.hidden = false;
   editorText.focus();
   editorText.select();
@@ -1361,10 +1638,109 @@ function openEditor(region, box) {
 function closeEditor() {
   editing = null;
   regionEditor.hidden = true;
-  readerBoxes.querySelectorAll('.is-active').forEach((el) => el.classList.remove('is-active'));
+  readerBoxes.querySelectorAll('.reader__box').forEach((el) => {
+    el.classList.remove('is-active');
+    el.replaceChildren();
+  });
 }
 
 document.getElementById('editorClose').addEventListener('click', closeEditor);
+
+// ── Drawing a new bubble ─────────────────────────────────────────────────
+
+let drawing = null; // { x, y, draft }
+
+function startDrawing(e) {
+  if (!readerState?.draw || !readerState.regions) return;
+  if (e.target !== readerBoxes && e.target !== readerPage) return;
+  e.preventDefault();
+  const start = toPage(e.clientX, e.clientY);
+  const draft = document.createElement('div');
+  draft.className = 'reader__draft';
+  readerBoxes.append(draft);
+  drawing = { start, draft, end: start };
+  draft.style.left = `${(start.x / readerState.regions.width) * 100}%`;
+  draft.style.top = `${(start.y / readerState.regions.height) * 100}%`;
+}
+
+function moveDrawing(e) {
+  if (!drawing) return;
+  const p = toPage(e.clientX, e.clientY);
+  const { width: w, height: h } = readerState.regions;
+  const x1 = Math.min(drawing.start.x, p.x), x2 = Math.max(drawing.start.x, p.x);
+  const y1 = Math.min(drawing.start.y, p.y), y2 = Math.max(drawing.start.y, p.y);
+  drawing.end = { x1, y1, x2, y2 };
+  drawing.draft.style.left = `${(x1 / w) * 100}%`;
+  drawing.draft.style.top = `${(y1 / h) * 100}%`;
+  drawing.draft.style.width = `${((x2 - x1) / w) * 100}%`;
+  drawing.draft.style.height = `${((y2 - y1) / h) * 100}%`;
+}
+
+async function finishDrawing() {
+  if (!drawing) return;
+  const { end, draft } = drawing;
+  drawing = null;
+  draft.remove();
+  setDrawing(false);
+  if (!end || end.x2 - end.x1 < 12 || end.y2 - end.y1 < 12) return;
+  const s = readerState;
+  const box = [end.x1, end.y1, end.x2, end.y2].map((v) => Math.round(v));
+  try {
+    const res = await fetch(s.source.regions(s.index), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ box }),
+    });
+    if (!res.ok) throw new Error(await errorText(res, t('err.drawBubble')));
+    const created = await res.json();
+    s.version = Date.now();
+    await loadRegions();
+    const el = readerBoxes.querySelector(`.reader__box[data-rid="${created.id}"]`);
+    if (el) openEditor(created, el);
+    showReaderNotice(t('editor.added'));
+  } catch (err) {
+    showReaderNotice(err.message);
+  }
+}
+
+function setDrawing(on) {
+  if (!readerState) return;
+  readerState.draw = on;
+  readerBoxes.classList.toggle('is-drawing', on);
+  readerBoxes.querySelectorAll('.reader__box').forEach((el) => {
+    el.style.pointerEvents = on ? 'none' : '';
+  });
+  if (on) {
+    regionEditor.hidden = true;
+    showReaderNotice(t('editor.drawHint'));
+  }
+}
+
+readerBoxes.addEventListener('pointerdown', startDrawing);
+window.addEventListener('pointermove', moveDrawing);
+window.addEventListener('pointerup', finishDrawing);
+
+readerAddBubble.addEventListener('click', () => {
+  if (!readerState?.edit) setEdit(true);
+  setDrawing(true);
+});
+
+document.getElementById('editorDelete').addEventListener('click', async () => {
+  if (!editing || !readerState) return;
+  const s = readerState;
+  const { region } = editing;
+  try {
+    const res = await fetch(`${s.source.regions(s.index)}/${region.id}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error(await errorText(res, t('err.editor')));
+    closeEditor();
+    s.version = Date.now();
+    await loadRegions();
+    readerImage.src = pageSrc(s.index);
+    showReaderNotice(t('editor.deleted'));
+  } catch (err) {
+    showReaderNotice(err.message);
+  }
+});
 
 regionEditor.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1380,8 +1756,7 @@ regionEditor.addEventListener('submit', async (e) => {
     });
     if (!res.ok) throw new Error(await errorText(res, t('err.editor')));
     const saved = await res.json();
-    region.translation = saved.translation;
-    editing.box.title = saved.translation;
+    Object.assign(region, saved);
     closeEditor();
     s.version = Date.now();
     if (s.compare) setCompare(false);
@@ -1422,7 +1797,8 @@ document.addEventListener('keydown', (e) => {
   const typing = e.target.closest?.('textarea, input');
   if (typing) return;
   if (e.key === 'Escape') {
-    if (editing) closeEditor();
+    if (readerState.draw) setDrawing(false);
+    else if (editing) closeEditor();
     else if (readerState.edit) setEdit(false);
     else closeReader();
     return;
@@ -1564,8 +1940,88 @@ titleForm.addEventListener('submit', async (e) => {
 document.getElementById('addChapterBtn').addEventListener('click', async () => {
   if (!currentTitle) return;
   chapterForm.reset();
+  renderScanInputs(1);
   await fillProjectOptions();
   chapterDialog.showModal();
+});
+
+// One upload field per page: the count decides how many appear below it.
+function renderScanInputs(count) {
+  const n = Math.max(1, Math.min(300, Number(count) || 1));
+  chapterScanList.replaceChildren();
+  chapterScans.hidden = false;
+  for (let i = 0; i < n; i++) {
+    const row = document.createElement('label');
+    row.className = 'chapter-uploads__row';
+    const name = document.createElement('span');
+    name.textContent = t('chapterForm.pageN', { n: i + 1 });
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/jpeg,image/webp';
+    input.name = `page-${i}`;
+    input.dataset.index = String(i);
+    input.addEventListener('change', () => {
+      row.classList.toggle('is-set', !!input.files?.length);
+    });
+    row.append(name, input);
+    chapterScanList.append(row);
+  }
+}
+
+chapterPages.addEventListener('input', () => renderScanInputs(chapterPages.value));
+
+function scanFiles() {
+  return [...chapterScanList.querySelectorAll('input[type="file"]')]
+    .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
+}
+
+chapterForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!currentTitle) return;
+  const fd = new FormData(chapterForm);
+  const files = scanFiles();
+  const filled = files.filter((input) => input.files?.length);
+  const submit = chapterForm.querySelector('button[type="submit"]');
+
+  try {
+    if (filled.length) {
+      // Scans uploaded by hand: they become a normal chapter of the title.
+      if (files.some((input) => !input.files?.length)) {
+        showNotice(t('chapterForm.needPages'));
+        return;
+      }
+      const body = new FormData();
+      body.append('name', fd.get('name') || '');
+      body.append('number', (fd.get('name') || '').match(/\d+/)?.[0] || '');
+      for (const input of files) body.append('files', input.files[0], input.files[0].name);
+      submit.disabled = true;
+      submit.textContent = t('chapterForm.uploading', { done: 0, total: files.length });
+      const res = await fetch(`${API_BASE}/api/titles/${currentTitle.id}/chapters/upload`, {
+        method: 'POST',
+        body,
+      });
+      if (!res.ok) throw new Error(await errorText(res, t('err.uploadChapter')));
+      chapterDialog.close();
+      await openTitle(currentTitle.id);
+      return;
+    }
+
+    const res = await fetch(`${API_BASE}/api/titles/${currentTitle.id}/chapters`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: fd.get('name') || '', project_id: fd.get('project_id') || null }),
+    });
+    if (!res.ok) throw new Error(await errorText(res, t('err.addChapter')));
+    chapterDialog.close();
+    openTitle(currentTitle.id);
+  } catch (err) {
+    showNotice(err.message);
+  } finally {
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = t('common.add');
+    }
+  }
 });
 
 async function fillProjectOptions() {

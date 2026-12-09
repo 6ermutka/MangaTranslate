@@ -52,6 +52,8 @@ TYPOGRAPHY = "—«»…"
 # Language of the page being typeset. render_page sets it; contextvars keep
 # parallel renders in different threads from seeing each other's language.
 _lang: ContextVar[str] = ContextVar("typeset_lang", default="ru")
+# Font picked by hand for a title. Empty = choose by language.
+_font_pick: ContextVar[str] = ContextVar("typeset_font", default="")
 
 
 @lru_cache(maxsize=4096)
@@ -95,7 +97,32 @@ def font_for(lang: str) -> str:
 
 
 def _font_path() -> str:
+    picked = _font_pick.get()
+    if picked:
+        return picked
     return font_for(_lang.get())
+
+
+def available_fonts() -> list[dict[str, str]]:
+    """Fonts the reader can pick from: bundled faces, then system ones."""
+    seen: set[str] = set()
+    out: list[dict[str, str]] = []
+    for path in [*bundled_fonts(), *FONT_CANDIDATES]:
+        if path in seen or not Path(path).exists():
+            continue
+        seen.add(path)
+        out.append({"id": path, "name": Path(path).stem})
+    return out
+
+
+def resolve_font(name: str) -> str:
+    """Accept a font id from the API and return a usable path ("" = auto)."""
+    if not name:
+        return ""
+    for font in available_fonts():
+        if name in (font["id"], font["name"]):
+            return font["id"]
+    raise ValueError("шрифт не найден")
 
 
 @lru_cache(maxsize=256)
@@ -439,11 +466,48 @@ def _draw_vertical(im: Image.Image, text: str, box: tuple[float, float, float, f
     im.paste(rotated, (int(x1), int(y1)), rotated)
 
 
-def render_page(clean_bgr: np.ndarray, regions: list[Region], lang: str = "ru") -> np.ndarray:
+def _draw_rotated(im: Image.Image, text: str, box: tuple[float, float, float, float],
+                  angle: float, max_size: int, min_size: int, fill, stroke,
+                  has_bubble: bool) -> None:
+    """Letter the box upright, then turn the block by `angle` degrees.
+
+    The block is centred on the box, so a 90° turn reads down a strip and a
+    360° one lands exactly where the upright text was. A turned block can
+    reach past its box; that is what the reader asked for when turning it.
+    """
+    x1, y1, x2, y2 = box
+    w, h = max(8.0, x2 - x1), max(8.0, y2 - y1)
+    font, lines = _fit(text, w, h, max_size, min_size)
+    outline = _outline(has_bubble, font.size)
+    step = font.size * LINE_HEIGHT
+    canvas = Image.new("RGBA", (int(round(w)), int(round(h))), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    y = (h - step * len(lines)) / 2
+    for line in lines:
+        lw = font.getlength(line)
+        draw.text(
+            ((w - lw) / 2, y), line, font=font, fill=(*fill, 255),
+            stroke_width=outline, stroke_fill=(*stroke, 255),
+        )
+        y += step
+    # PIL turns counter-clockwise, the region stores clockwise degrees.
+    turned = canvas.rotate(-angle, expand=True, resample=Image.BICUBIC)
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    im.paste(
+        turned,
+        (int(round(cx - turned.width / 2)), int(round(cy - turned.height / 2))),
+        turned,
+    )
+
+
+def render_page(clean_bgr: np.ndarray, regions: list[Region], lang: str = "ru",
+                font: str = "") -> np.ndarray:
     token = _lang.set(lang)
+    font_token = _font_pick.set(font)
     try:
         return _render_page(clean_bgr, regions)
     finally:
+        _font_pick.reset(font_token)
         _lang.reset(token)
 
 
@@ -466,6 +530,11 @@ def _render_page(clean_bgr: np.ndarray, regions: list[Region]) -> np.ndarray:
             continue
         fill, stroke = _style(clean_bgr, x1, y1, x2, y2)
         has_bubble = bool(r.bubble)
+
+        if abs(r.rotation) > 0.5:
+            _draw_rotated(im, text, (x1, y1, x2, y2), r.rotation, max_size, min_size,
+                          fill, stroke, has_bubble)
+            continue
 
         if _is_vertical(w, h):
             _draw_vertical(im, text, (x1, y1, x2, y2), max_size, min_size, fill, stroke, has_bubble)

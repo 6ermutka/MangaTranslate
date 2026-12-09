@@ -328,6 +328,15 @@
         <input type="text" name="name" maxlength="200" data-i18n-placeholder="chapterForm.namePh" placeholder="Глава 1">
       </label>
       <label class="field">
+        <span data-i18n="chapterForm.pages">Страниц в главе</span>
+        <input type="number" name="pages" id="chapterPages" min="1" max="300" value="1" step="1">
+        <span class="field__hint" data-i18n="chapterForm.pagesHint">Столько полей для сканов появится ниже</span>
+      </label>
+      <div class="chapter-uploads" id="chapterScans" hidden>
+        <span class="field__label" data-i18n="chapterForm.scans">Сканы</span>
+        <div class="chapter-uploads__list" id="chapterScanList"></div>
+      </div>
+      <label class="field">
         <span data-i18n="chapterForm.project">Обработанный проект</span>
         <select name="project_id" id="chapterProject"></select>
       </label>
@@ -361,7 +370,12 @@
         <button type="button" class="reader__tool" id="readerMode" aria-pressed="false" data-i18n="reader.webtoon" data-i18n-title="reader.webtoonHint">Лента</button>
         <button type="button" class="reader__tool" id="readerCompare" aria-pressed="false" data-i18n="reader.compare" data-i18n-title="reader.compareHint">Оригинал</button>
         <button type="button" class="reader__tool" id="readerEdit" aria-pressed="false" data-i18n="reader.edit" data-i18n-title="reader.editHint">Правка</button>
+        <button type="button" class="reader__tool" id="readerAddBubble" hidden data-i18n="editor.addBubble" data-i18n-title="editor.addBubbleHint">+ Бабл</button>
       </span>
+      <label class="reader__font" id="readerFontWrap" hidden>
+        <span class="reader__font-label" data-i18n="reader.font">Шрифт</span>
+        <select id="readerFont" data-i18n-title="reader.fontHint" title="Шрифт подписи"></select>
+      </label>
       <span class="reader__zoom" role="group" data-i18n-aria="reader.zoom">
         <button type="button" class="reader__zoom-btn" id="readerZoomOut" data-i18n-aria="reader.zoomOut" data-i18n-title="reader.zoomOutHint">−</button>
         <button type="button" class="reader__zoom-btn reader__zoom-pct num" id="readerZoomPct" data-i18n-title="reader.zoomReset">100%</button>
@@ -396,6 +410,7 @@
         </label>
         <p class="field__hint settings__error" id="editorError" hidden></p>
         <div class="dialog__actions">
+          <button type="button" class="btn btn--ghost btn--small btn--danger" id="editorDelete" data-i18n="common.delete" hidden>Удалить</button>
           <span class="field__hint reader__editor-hint" data-i18n="editor.hint">Ctrl+Enter — сохранить</span>
           <button type="submit" class="btn btn--accent btn--small" id="editorSave" data-i18n="common.save">Сохранить</button>
         </div>

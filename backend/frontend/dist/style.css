@@ -870,6 +870,44 @@ body.lightbox-open {
   margin: 0;
 }
 
+/* One upload row per page of a hand-made chapter. */
+.chapter-uploads {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.chapter-uploads[hidden] {
+  display: none;
+}
+
+.chapter-uploads__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.chapter-uploads__row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
+  gap: var(--space-sm);
+  font-size: var(--text-xs);
+  color: var(--color-ink-2);
+}
+
+.chapter-uploads__row.is-set {
+  color: var(--color-accent);
+}
+
+.chapter-uploads__row input[type="file"] {
+  font-size: var(--text-xs);
+  color: var(--color-ink-2);
+}
+
 /* ── Reader ──────────────────────────────────────────────────────── */
 .reader {
   position: fixed;
@@ -1454,6 +1492,79 @@ body.reader-open {
 .reader__box.is-active {
   background: color-mix(in oklab, var(--color-accent) 28%, transparent);
   border-color: var(--color-accent);
+}
+
+/* Handles only on the bubble being edited: eight for resizing, one to turn. */
+.reader__handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  padding: 0;
+  border: 2px solid var(--color-accent);
+  border-radius: 50%;
+  background: var(--color-paper);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.reader__handle[data-dir="n"], .reader__handle[data-dir="s"] { cursor: ns-resize; }
+.reader__handle[data-dir="e"], .reader__handle[data-dir="w"] { cursor: ew-resize; }
+.reader__handle[data-dir="ne"], .reader__handle[data-dir="sw"] { cursor: nesw-resize; }
+
+.reader__handle--rotate {
+  left: 50%;
+  top: -28px;
+  margin-left: -7px;
+  width: 14px;
+  height: 14px;
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  cursor: grab;
+}
+
+.reader__handle--rotate::after {
+  content: "↻";
+  position: absolute;
+  inset: -3px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  color: var(--color-accent-ink);
+}
+
+.reader__boxes.is-drawing {
+  cursor: crosshair;
+}
+
+.reader__draft {
+  position: absolute;
+  border: 2px dashed var(--color-accent);
+  background: color-mix(in oklab, var(--color-accent) 18%, transparent);
+  pointer-events: none;
+}
+
+.reader__font {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--color-ink-2);
+}
+
+.reader__font[hidden] {
+  display: none;
+}
+
+.reader__font select {
+  height: 26px;
+  padding: 0 8px;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-size: var(--text-xs);
+  max-width: 180px;
 }
 
 .reader__badge {

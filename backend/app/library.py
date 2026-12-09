@@ -7,6 +7,8 @@ library links a title straight to the translated pages.
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import shutil
 import tempfile
@@ -136,7 +138,7 @@ def create(
 def update(tid: str, **fields) -> Title:
     with _lock:
         title = load(tid)
-        for key in ("name", "author", "description", "source_lang"):
+        for key in ("name", "author", "description", "source_lang", "font"):
             if key in fields and fields[key] is not None:
                 setattr(title, key, str(fields[key]).strip())
         if fields.get("glossary") is not None:
@@ -226,7 +228,55 @@ def remove_chapter(tid: str, cid: str) -> bool:
         if len(title.chapters) == before:
             return False
         save(title)
+        shutil.rmtree(scans_path(tid, cid), ignore_errors=True)
     return True
+
+
+# ── Scans of a chapter uploaded by hand ──────────────────────────────────
+#
+# Kept apart from title.json, which every request parses: a chapter of
+# 1 000×1 500 scans is tens of megabytes of base64, and loading it to answer
+# "what chapters does this title have" would make the library crawl. The
+# scans still live as base64 inside a JSON file, one per chapter.
+
+def scans_path(tid: str, cid: str) -> Path:
+    d = _root() / tid / "scans"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{cid}.json"
+
+
+def save_scans(tid: str, cid: str, pages: list[tuple[str, bytes]]) -> None:
+    """Write one JSON file holding every page as base64, in order."""
+    payload = {
+        "pages": [
+            {"mime": mime, "data": base64.b64encode(data).decode("ascii")}
+            for mime, data in pages
+        ]
+    }
+    path = scans_path(tid, cid)
+    _atomic_write(path, json.dumps(payload, ensure_ascii=False))
+
+
+def load_scans(tid: str, cid: str) -> list[tuple[str, bytes]]:
+    path = scans_path(tid, cid)
+    if not path.exists():
+        return []
+    raw = json.loads(path.read_text("utf-8"))
+    return [
+        (str(p.get("mime") or "image/png"), base64.b64decode(p.get("data") or ""))
+        for p in raw.get("pages", [])
+    ]
+
+
+def has_scans(tid: str, cid: str) -> bool:
+    return scans_path(tid, cid).exists()
+
+
+def load_scan(tid: str, cid: str, index: int) -> tuple[str, bytes]:
+    pages = load_scans(tid, cid)
+    if not 0 <= index < len(pages):
+        raise FileNotFoundError("страница не найдена")
+    return pages[index]
 
 
 def cover_path(title: Title) -> Path | None:

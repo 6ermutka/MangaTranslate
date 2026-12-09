@@ -473,3 +473,74 @@ def test_chapter_region_edit_refused_while_translating(client):
     tid = _chapter_with_region(client, status="translating")
     resp = client.patch(f"/api/titles/{tid}/chapters/c1/pages/0/regions/1", json={"translation": "x"})
     assert resp.status_code == 409
+
+
+# ── Bubble geometry, hand-made bubbles, fonts, uploaded chapters ─────────
+
+def test_chapter_region_geometry(client):
+    tid = _chapter_with_region(client)
+    base = f"/api/titles/{tid}/chapters/c1/pages/0/regions/1"
+
+    body = client.patch(base, json={"box": [5, 6, 60, 70], "rotation": 90}).json()
+    assert body["box"] == [5, 6, 60, 70] and body["rotation"] == 90
+    assert body["translation"] == "Привет"  # untouched fields survive
+
+    body = client.patch(base, json={"bubble": [0, 0, 80, 90], "rotation": 360}).json()
+    assert body["bubble"] == [0, 0, 80, 90] and body["rotation"] == 0  # 360 == upright
+
+    body = client.patch(base, json={"rotation": -45}).json()
+    assert body["rotation"] == 315
+
+    assert client.patch(base, json={"bubble": []}).json()["bubble"] is None
+    assert client.patch(base, json={"box": [10, 10, 12, 12]}).status_code == 404  # too small
+
+    page = library.load(tid).chapters[0].pages[0]
+    assert page.regions[0].box == (5, 6, 60, 70)  # rejected edit changed nothing further
+
+
+def test_chapter_region_add_and_delete(client):
+    tid = _chapter_with_region(client)
+    base = f"/api/titles/{tid}/chapters/c1/pages/0/regions"
+
+    added = client.post(base, json={"box": [5, 5, 40, 40], "translation": "Новый"}).json()
+    assert added["id"] == 2 and added["translation"] == "Новый"
+    assert len(library.load(tid).chapters[0].pages[0].regions) == 2
+
+    assert client.delete(f"{base}/2").json() == {"ok": True}
+    assert len(library.load(tid).chapters[0].pages[0].regions) == 1
+    assert client.delete(f"{base}/99").json() == {"ok": False}
+
+
+def test_fonts_list_and_pick(client):
+    fonts = client.get("/api/titles/fonts").json()
+    assert fonts and {"id", "name"} <= set(fonts[0])
+    picked = fonts[-1]["id"]
+
+    tid = client.post("/api/titles", data={"name": "Т"}).json()["id"]
+    assert client.patch(f"/api/titles/{tid}", json={"font": picked}).json()["font"] == picked
+    assert client.patch(f"/api/titles/{tid}", json={"font": "nope.ttf"}).status_code == 400
+    assert client.patch(f"/api/titles/{tid}", json={"font": ""}).json()["font"] == ""
+
+
+def test_uploaded_chapter_stores_base64_and_renders(client):
+    tid = client.post("/api/titles", data={"name": "Т"}).json()["id"]
+    files = [("files", ("p2.png", _png(), "image/png")), ("files", ("p1.png", _png(50, 40), "image/png"))]
+    chapter = client.post(f"/api/titles/{tid}/chapters/upload",
+                          data={"name": "Глава 1", "number": "1"}, files=files).json()
+
+    assert chapter["total_pages"] == 2 and chapter["mangadex_id"] is None
+    stored = library.load(tid).chapters[0].pages
+    assert [p.index for p in stored] == [0, 1] and stored[0].width == 40
+
+    scans = library.load_scans(tid, chapter["id"])
+    assert scans[0][0] == "image/png" and scans[0][1].startswith(b"\x89PNG")  # base64 round-trip
+
+    assert client.get(f"/api/titles/{tid}/chapters/{chapter['id']}/pages/0/original").status_code == 200
+    assert client.get(f"/api/titles/{tid}/chapters/{chapter['id']}/pages/9/original").status_code == 404
+
+
+def test_uploaded_chapter_rejects_non_images(client):
+    tid = client.post("/api/titles", data={"name": "Т"}).json()["id"]
+    files = [("files", ("notes.txt", b"hello", "text/plain"))]
+    assert client.post(f"/api/titles/{tid}/chapters/upload",
+                       data={"name": "X"}, files=files).status_code == 400

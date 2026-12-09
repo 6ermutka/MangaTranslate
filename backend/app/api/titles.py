@@ -8,11 +8,18 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from .. import chapters, library, mangadex
+from .. import chapters, library, mangadex, typesetter
 from ..models import Character, Gender
 from .deps import IMAGE_EXT, get_title, not_found
 
 router = APIRouter(prefix="/api/titles", tags=["titles"])
+
+_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+         ".webp": "image/webp", ".bmp": "image/bmp"}
+
+
+def _mime_for(ext: str) -> str:
+    return _MIME.get(ext.lower(), "image/png")
 
 
 class ChapterIn(BaseModel):
@@ -25,6 +32,7 @@ class TitlePatch(BaseModel):
     author: str | None = None
     description: str | None = None
     glossary: dict[str, str] | None = None
+    font: str | None = None
 
 
 class CharacterIn(BaseModel):
@@ -43,6 +51,16 @@ class MDChapterIn(BaseModel):
     number: str = ""
     language: str = ""
     force: bool = False
+
+
+# Declared before "/{tid}" routes so "fonts" is never read as a title id.
+@router.get("/fonts")
+def list_fonts():
+    """Fonts a title can be lettered with, for the reader's font picker."""
+    return typesetter.available_fonts()
+
+
+# ── Fonts ────────────────────────────────────────────────────────────────
 
 
 @router.get("")
@@ -84,8 +102,14 @@ def read_title(tid: str):
 
 @router.patch("/{tid}")
 def patch_title(tid: str, patch: TitlePatch):
+    fields = patch.model_dump(exclude_none=True)
+    if "font" in fields:
+        try:
+            fields["font"] = typesetter.resolve_font(fields["font"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     with not_found("title not found", FileNotFoundError):
-        return library.update(tid, **patch.model_dump(exclude_none=True))
+        return library.update(tid, **fields)
 
 
 @router.delete("/{tid}")
@@ -106,6 +130,39 @@ def title_cover(tid: str):
 def add_chapter(tid: str, payload: ChapterIn):
     with not_found("title not found", FileNotFoundError):
         return library.add_chapter(tid, payload.name, payload.project_id)
+
+
+@router.post("/{tid}/chapters/upload")
+async def upload_chapter(
+    tid: str,
+    name: str = Form(""),
+    number: str = Form(""),
+    files: list[UploadFile] = File(...),
+):
+    """A chapter whose scans the user uploaded: one file per page, in order."""
+    get_title(tid)
+    pages: list[tuple[str, bytes]] = []
+    for upload in files:
+        ext = Path(upload.filename or "").suffix.lower()
+        if ext not in IMAGE_EXT:
+            raise HTTPException(400, f"Не изображение: {upload.filename}")
+        pages.append((_mime_for(ext), await upload.read()))
+    try:
+        return chapters.add_local_chapter(tid, name, number, pages)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/{tid}/chapters/{cid}/translate")
+async def translate_local_chapter(tid: str, cid: str, payload: MDChapterIn):
+    """Start translating a chapter stored on the server (uploaded scans)."""
+    title = get_title(tid)
+    chapter = next((c for c in title.chapters if c.id == cid), None)
+    if chapter is None:
+        raise HTTPException(404, "chapter not found")
+    if not await chapters.start(tid, cid, force=payload.force):
+        raise HTTPException(409, "Глава уже переводится")
+    return {"ok": True, "chapter_id": cid}
 
 
 @router.delete("/{tid}/chapters/{cid}")
@@ -159,7 +216,17 @@ def chapter_detail(tid: str, cid: str):
 
 
 class RegionEdit(BaseModel):
-    translation: str
+    translation: str | None = None
+    box: list[int] | None = None
+    bubble: list[int] | None = None
+    rotation: float | None = None
+
+
+class RegionIn(BaseModel):
+    box: list[int]
+    bubble: list[int] | None = None
+    translation: str = ""
+    kind: str = "speech"
 
 
 @router.get("/{tid}/chapters/{cid}/pages/{index}/regions")
@@ -171,10 +238,39 @@ def chapter_page_regions(tid: str, cid: str, index: int):
 
 @router.patch("/{tid}/chapters/{cid}/pages/{index}/regions/{rid}")
 def patch_chapter_region(tid: str, cid: str, index: int, rid: int, payload: RegionEdit):
-    """Fix one bubble by hand. Chapter pages are drawn on the fly, so the
-    next request for the page already shows the new text."""
-    with not_found("chapter not found"):
-        return chapters.edit_region(tid, cid, index, rid, payload.translation)
+    """Fix one bubble by hand: text, rectangle or angle. Chapter pages are
+    drawn on the fly, so the next request for the page already shows it."""
+    with not_found("chapter not found", FileNotFoundError, ValueError):
+        return chapters.edit_region(
+            tid, cid, index, rid,
+            translation=payload.translation, box=payload.box,
+            bubble=payload.bubble, rotation=payload.rotation,
+        )
+
+
+@router.post("/{tid}/chapters/{cid}/pages/{index}/regions")
+def create_chapter_region(tid: str, cid: str, index: int, payload: RegionIn):
+    """Draw a bubble the detector missed."""
+    with not_found("chapter not found", FileNotFoundError, ValueError):
+        return chapters.add_region(
+            tid, cid, index, payload.box, payload.bubble,
+            payload.translation, payload.kind,
+        )
+
+
+@router.delete("/{tid}/chapters/{cid}/pages/{index}/regions/{rid}")
+def delete_chapter_region(tid: str, cid: str, index: int, rid: int):
+    with not_found("chapter not found", FileNotFoundError, ValueError):
+        return {"ok": chapters.delete_region(tid, cid, index, rid)}
+
+
+# ── Fonts ────────────────────────────────────────────────────────────────
+
+
+@router.get("/fonts")
+def list_fonts():
+    """Fonts a title can be lettered with, for the reader's font picker."""
+    return typesetter.available_fonts()
 
 
 @router.get("/{tid}/chapters/{cid}/pages/{index}/{variant}")
